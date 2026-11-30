@@ -4,12 +4,14 @@
   const DB = window.FAKE_DB || (window.FAKE_DB = {});
   const USERS = window.FAKE_USERS || (window.FAKE_USERS = {});
   const PARENTS = window.FAKE_PARENTS || (window.FAKE_PARENTS = []);
+  const FAMILY = window.FAKE_FAMILY || (window.FAKE_FAMILY = []);
   const STORE = window.FAKE_STORE || (window.FAKE_STORE = {});
   window.FAKE_CALLS = window.FAKE_CALLS || [];
   let nid = Date.now() % 100000 + 1000;
   const sess = () => { try { return localStorage.getItem("fake_sess") || ""; } catch (e) { return ""; } };
   const me = () => { const e = sess(); return e && USERS[e] ? USERS[e].id : null; };
   const isParent = () => PARENTS.includes(me());
+  const isFamily = () => FAMILY.includes(me());
   const myKid = () => { const k = (DB.kids || []).find(k => k.auth_uid === me()); return k ? k.id : null; };
   const OWN = { tasks: "kid_id", points: "kid_id", kid_settings: "kid_id" };
   const UNIQUE = { tasks: ["kid_id", "day", "subject"], points: ["kid_id", "day", "reason"], kid_settings: ["kid_id"], wordbooks: ["name"], kids: ["login_id"] };
@@ -17,7 +19,9 @@
 
   function visible(t, rows) {
     if (!me()) return [];
-    if (isParent()) return rows;
+    if (isParent()) return t === "family_accounts" ? FAMILY.map(uid => ({ uid })) : rows;
+    if (t === "family_accounts") return FAMILY.filter(u => u === me()).map(uid => ({ uid }));
+    if (isFamily() && (t === "kids" || OWN[t])) return rows;
     if (t === "kids") return rows.filter(r => r.auth_uid === me());
     if (OWN[t]) return rows.filter(r => r[OWN[t]] === myKid());
     if (["family_settings", "wordbooks", "words"].includes(t)) return rows;
@@ -26,8 +30,8 @@
   function canWrite(t, row, op) {
     if (!me()) return false;
     if (isParent()) return true;
-    if (t === "tasks") return row.kid_id === myKid() && op !== "delete";
-    if (t === "points") return op === "insert" && row.kid_id === myKid() && Number(row.amount) >= 0 && Number(row.amount) <= 5 && !/^선물/.test(row.reason);
+    if (t === "tasks") return (isFamily() || row.kid_id === myKid()) && op !== "delete";
+    if (t === "points") return op === "insert" && (isFamily() || row.kid_id === myKid()) && Number(row.amount) >= 0 && Number(row.amount) <= 5 && !/^선물/.test(row.reason);
     return false;
   }
   class Q {
@@ -64,7 +68,7 @@
         for (const p of ps) if (!canWrite(this.t, p, "insert")) return rlsErr;
         const key = UNIQUE[this.t];
         for (const p of ps) {
-          const dup = key && rows.find(r => key.every(k => String(r[k]) === String(p[k])));
+          const dup = key && key.every(k => p[k] != null) && rows.find(r => key.every(k => String(r[k]) === String(p[k])));   // 빈 값은 겹쳐도 됨 (Postgres와 같음)
           if (dup) {
             if (this.op === "insert") return { data: null, error: { message: "duplicate key value violates unique constraint", code: "23505" } };
             if (!this.uo.ignoreDuplicates) Object.assign(dup, p);
@@ -110,6 +114,15 @@
   async function rpc(fn, args) {
     window.FAKE_CALLS.push(["rpc", fn, args]);
     if (fn === "is_parent") return { data: isParent(), error: null };
+    if (fn === "is_family") return { data: isFamily(), error: null };
+    if (fn === "register_family") {
+      if (!isParent()) return { data: null, error: { message: "아빠 계정만 할 수 있어요" } };
+      FAMILY.length = 0; FAMILY.push(args.p_uid); return { data: null, error: null };
+    }
+    if (fn === "set_family_password") {
+      if (!isParent()) return { data: null, error: { message: "아빠 계정만 할 수 있어요" } };
+      Object.keys(USERS).forEach(e => { if (FAMILY.includes(USERS[e].id)) USERS[e].password = args.p_pw; }); return { data: null, error: null };
+    }
     if (fn === "claim_parent") { if (me() && !PARENTS.length) PARENTS.push(me()); return { data: isParent(), error: null }; }
     if (fn === "set_kid_password") {
       if (!isParent()) return { data: null, error: { message: "아빠 계정만 할 수 있어요" } };

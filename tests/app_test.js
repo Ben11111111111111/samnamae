@@ -46,9 +46,9 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   page.on("dialog", d => d.accept());
   await page.addInitScript(() => {
     const s = JSON.parse(sessionStorage.getItem("__state") || "null");
-    if (s) { window.FAKE_DB = s.db; window.FAKE_USERS = s.users; window.FAKE_PARENTS = s.parents; window.FAKE_STORE = s.store; if (s.sess) localStorage.setItem("fake_sess", s.sess); else localStorage.removeItem("fake_sess"); }
+    if (s) { window.FAKE_DB = s.db; window.FAKE_USERS = s.users; window.FAKE_PARENTS = s.parents; window.FAKE_STORE = s.store; window.FAKE_FAMILY = s.family; if (s.sess) localStorage.setItem("fake_sess", s.sess); else localStorage.removeItem("fake_sess"); }
   });
-  const save = async () => { state = await page.evaluate(() => ({ db: window.FAKE_DB, users: window.FAKE_USERS, parents: window.FAKE_PARENTS, store: window.FAKE_STORE, sess: localStorage.getItem("fake_sess") || "" })); };
+  const save = async () => { state = await page.evaluate(() => ({ db: window.FAKE_DB, users: window.FAKE_USERS, parents: window.FAKE_PARENTS, store: window.FAKE_STORE, family: window.FAKE_FAMILY, sess: localStorage.getItem("fake_sess") || "" })); };
   // 같은 가짜 DB로 새로 열기 (앱을 껐다 켜는 것과 같음)
   const reopen = async (mutate) => {
     await save(); if (mutate) mutate(state);
@@ -63,7 +63,7 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
 
   // ===== 1) 처음 열기 → 아빠 계정 만들기
   await page.goto("http://sn.test/index.html"); await page.waitForTimeout(600);
-  ok(/우리집 공부방/.test(await text()) && /아이디/.test(await text()), "처음 화면: 아이 로그인 칸");
+  ok(/우리집 공부방/.test(await text()) && /가족 비밀번호/.test(await text()), "처음 화면: 가족 비밀번호 칸");
   await shot("01_login");
   await click("text=👨 아빠");
   await page.fill("#lgEmail", "dad@test.com"); await page.fill("#lgPw", "secret123");
@@ -73,17 +73,21 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
 
   // ===== 2) 아이 3명 등록
   await click("text=👧 아이 관리");
-  for (const [name, g, id, pin] of [["김하나", 6, "hana", "1111"], ["김두리", 4, "duri", "2222"], ["김세찬", 3, "sechan", "3333"]]) {
-    await page.fill("#nName", name); await page.selectOption("#nGrade", String(g)); await page.fill("#nId", id); await page.fill("#nPin", pin);
+  ok(/아직 없어요/.test(await text()), "가족 비밀번호 아직 없음 안내");
+  await page.fill("#famCode", "우리집2026"); await click('button[onclick="saveFamilyCode()"]'); await page.waitForTimeout(400);
+  await click("text=👧 아이 관리");
+  ok(/지금 설정돼 있어요/.test(await text()), "가족 비밀번호 정하기");
+  for (const [name, g] of [["김하나", 6], ["김두리", 4], ["김세찬", 3]]) {
+    await page.fill("#nName", name); await page.selectOption("#nGrade", String(g));
     await click("text=등록하기"); await page.waitForTimeout(400);
     if (!/아이 등록/.test(await text())) await click("text=👧 아이 관리");
   }
   await save();
   ok(state.db.kids.length === 3 && state.db.kid_settings.length === 3, "아이 3명 + 기본 과제 설정 생김");
-  const yw = state.db.kids.find(k => k.login_id === "hana");
+  const yw = state.db.kids.find(k => k.name === "김하나");
   const ywSet = state.db.kid_settings.find(s => s.kid_id === yw.id);
   ok(ywSet.en_book === "builtin:6" && ywSet.math_kinds.includes("fracdiv") && ywSet.read_on, "하나(초6) 기본: 초6 단어 + 초6 연산 + 독해");
-  const mg = state.db.kids.find(k => k.login_id === "sechan");
+  const mg = state.db.kids.find(k => k.name === "김세찬");
   ok(state.db.kid_settings.find(s => s.kid_id === mg.id).math_kinds.includes("times"), "세찬(초3) 기본: 곱셈구구 포함");
 
   // 사진 바꾸기 (사진첩에서 고른 것처럼)
@@ -97,11 +101,19 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
 
   // ===== 3) 아이(하나) 로그인 → 오늘 과제 3개
   await click("text=로그아웃");
-  await page.fill("#lgId", "hana"); await page.fill("#lgPin", "9999"); await click("text=들어가기");
-  ok(/비밀번호가 달라요/.test(await text()), "틀린 비밀번호는 못 들어감");
-  await page.fill("#lgPin", "1111"); await click("text=들어가기"); await page.waitForTimeout(500);
+  // 로그인 안 하면 아무것도 못 봄
+  const anon = await page.evaluate(async () => (await db.from("kids").select("*")).data.length + (await db.from("tasks").select("*")).data.length);
+  ok(anon === 0, "로그인 안 한 사람은 아이 이름·기록을 못 봄");
+  await page.fill("#lgFam", "틀린비번"); await click("text=이 폰 등록하기");
+  ok(/가족 비밀번호가 달라요/.test(await text()), "틀린 가족 비밀번호는 못 들어감");
+  await page.fill("#lgFam", "우리집2026"); await click("text=이 폰 등록하기"); await page.waitForTimeout(500);
+  ok(/누가 공부할까요/.test(await text()) && /김하나/.test(await text()) && /김두리/.test(await text()) && /김세찬/.test(await text()), "가족 폰 등록 → 이름 고르기 화면 (3명)");
+  await shot("01b_picker");
+  await click("text=김하나"); await page.waitForTimeout(500);
   let t = await text();
-  ok(/김하나, 안녕/.test(t) && /오늘 할 일/.test(t), "하나 로그인 → 홈");
+  ok(/김하나, 안녕/.test(t) && /오늘 할 일/.test(t), "이름 누르기만 해서 하나 홈으로");
+  await reopen();
+  ok(/김하나, 안녕/.test(await text()), "앱을 다시 열면 고른 아이(하나)로 바로 들어감");
   await save();
   const myTasks = () => state.db.tasks.filter(x => x.kid_id === yw.id && x.day === T0);
   ok(myTasks().length === 3 && ["en", "math", "read"].every(s => myTasks().some(x => x.subject === s)), "오늘 과제 3개 자동 생성 (영어·수학·국어)");
@@ -191,16 +203,22 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   await click("text=홈으로");
 
   // ===== 7) 다른 아이(세찬)는 하나 기록을 못 봄 + 초3 과제
-  await click("text=나가기");
-  await page.fill("#lgId", "sechan"); await page.fill("#lgPin", "3333"); await click("text=들어가기"); await page.waitForTimeout(500);
-  const seen = await page.evaluate(async () => (await db.from("tasks").select("*")).data.map(t => t.kid_id));
-  ok(seen.length === 3 && seen.every(id => id === mg.id), "세찬 로그인: 자기 과제만 보임");
-  const seenPts = await page.evaluate(async () => (await db.from("points").select("*")).data.length);
-  ok(seenPts === 0, "세찬: 하나 포인트 안 보임");
+  await click("text=👥 다른 아이");
+  ok(/누가 공부할까요/.test(await text()), "다른 아이 버튼 → 이름 고르기");
+  await click("text=김세찬"); await page.waitForTimeout(500);
+  ok(/김세찬, 안녕/.test(await text()) && /0P/.test(await text()), "세찬 홈: 하나 포인트와 섞이지 않음 (0P)");
   ok(/기본 단어 초3/.test(await text()), "세찬: 초3 단어장");
+  // 가족 폰은 아빠 일을 못 함
+  const famBad = await page.evaluate(async () => [
+    (await db.from("points").insert({ kid_id: S.kid.id, day: "2026-01-01", reason: "선물 몰래", amount: -50 })).error ? 1 : 0,
+    (await db.from("points").insert({ kid_id: S.kid.id, day: "2026-01-01", reason: "많이", amount: 100 })).error ? 1 : 0,
+    (await db.from("kid_settings").update({ en_per_day: 1 }).eq("kid_id", S.kid.id)).error ? 1 : 0,
+    (await db.from("kids").delete().eq("id", S.kid.id)).error ? 1 : 0,
+  ]);
+  ok(famBad.every(x => x === 1), "가족 폰: 포인트 크게 넣기·설정 바꾸기·아이 지우기 막힘 " + famBad.join(","));
 
   // ===== 8) 밀린 과제: 이틀 전에 가입한 것으로 → 어제·그제 과제 생김, 늦게 하면 포인트 없음
-  await reopen(s => { const k = s.db.kids.find(k => k.login_id === "sechan"); k.created_at = new Date(Date.now() - 3 * 86400e3).toISOString(); });
+  await reopen(s => { const k = s.db.kids.find(k => k.name === "김세찬"); k.created_at = new Date(Date.now() - 3 * 86400e3).toISOString(); });
   t = await text();
   ok(/밀린 과제/.test(t), "앱 다시 열기: 밀린 과제 보임");
   await save();
@@ -219,7 +237,8 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   await click("text=홈으로");
 
   // ===== 9) 아빠 화면: 오늘·달력·약한 곳
-  await click("text=나가기");
+  await click("text=👥 다른 아이");
+  await page.evaluate(() => logout()); await page.waitForTimeout(300);
   await click("text=👨 아빠"); await page.fill("#lgEmail", "dad@test.com"); await page.fill("#lgPw", "secret123"); await click("text=아빠 로그인"); await page.waitForTimeout(500);
   t = await text();
   ok(/김하나/.test(t) && /✅ 10\/10/.test(t) && /✅ 18\/20/.test(t) && /✅ 3\/4/.test(t), "아빠 오늘: 하나 세 과목 ✅ 점수");
@@ -263,12 +282,14 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   const ws = (state.db.words || []).filter(w => wb && w.book_id === wb.id);
   ok(wb && ws.length === 2 && ws[1].en === "bridge" && ws[1].ko === "다리, 교량", "CSV 단어장 올리기 (영어단어·뜻 칸 찾기, 따옴표 처리)");
 
-  // ===== 12) 비밀번호 바꾸기
+  // ===== 12) 가족 비밀번호 바꾸기 → 새 비밀번호로만 등록됨
   await click("text=👧 아이 관리");
-  await page.fill(`#kP${mg.id}`, "4444"); await page.click(`button[onclick="resetPin(${mg.id})"]`); await page.waitForTimeout(300);
+  await page.fill("#famCode", "새비번99"); await click('button[onclick="saveFamilyCode()"]'); await page.waitForTimeout(400);
   await click("text=로그아웃");
-  await page.fill("#lgId", "sechan"); await page.fill("#lgPin", "4444"); await click("text=들어가기"); await page.waitForTimeout(500);
-  ok(/김세찬, 안녕/.test(await text()), "아빠가 바꾼 새 비밀번호로 로그인");
+  await page.fill("#lgFam", "우리집2026"); await click("text=이 폰 등록하기");
+  ok(/가족 비밀번호가 달라요/.test(await text()), "바꾼 뒤 예전 가족 비밀번호는 안 됨");
+  await page.fill("#lgFam", "새비번99"); await click("text=이 폰 등록하기"); await page.waitForTimeout(500);
+  ok(/누가 공부할까요/.test(await text()), "새 가족 비밀번호로 등록됨");
 
   ok(errs.length === 0, "화면 오류 없음 " + errs.join(" | "));
   await browser.close();
