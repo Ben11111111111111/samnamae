@@ -195,10 +195,14 @@ function mathChoices(p) {
   }
   return { right, choices: shuffle([...set]) };
 }
+// 로켓: 내 과제 연산 + 우리 학년 분수 문제도 섞어서
+const ROCKET_FRAC = { 3: ["frac3", "fracof"], 4: ["fracadd", "fracsub"], 5: ["fracaddd", "fracsubd", "reduce"], 6: ["fracdiv", "fracmul"] };
 function rocketKinds() {
   const st = S.settings[S.kid.id] || {};
   const ks = (st.math_kinds || []).filter(k => SN_MATH.KINDS[k]);
-  return ks.length ? ks : SN_MATH.DEFAULT_KINDS[contentGrade(S.kid.grade, SN_MATH.DEFAULT_KINDS)] || ["times"];
+  const base = ks.length ? ks : SN_MATH.DEFAULT_KINDS[contentGrade(S.kid.grade, SN_MATH.DEFAULT_KINDS)] || ["times"];
+  const fr = (ROCKET_FRAC[contentGrade(S.kid.grade, SN_MATH.DEFAULT_KINDS)] || []).filter(k => SN_MATH.KINDS[k] && !base.includes(k));
+  return base.concat(fr);
 }
 function rocketStart() {
   view(gameShell("🚀 수학 로켓", `

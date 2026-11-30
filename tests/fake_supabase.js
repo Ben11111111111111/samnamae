@@ -13,7 +13,7 @@
   const isParent = () => PARENTS.includes(me());
   const isFamily = () => FAMILY.includes(me());
   const myKid = () => { const k = (DB.kids || []).find(k => k.auth_uid === me()); return k ? k.id : null; };
-  const OWN = { tasks: "kid_id", points: "kid_id", kid_settings: "kid_id", study_log: "kid_id", game_scores: "kid_id" };
+  const OWN = { tasks: "kid_id", points: "kid_id", kid_settings: "kid_id", study_log: "kid_id", game_scores: "kid_id", wrong_notes: "kid_id", practice_log: "kid_id" };
   const UNIQUE = { tasks: ["kid_id", "day", "subject"], points: ["kid_id", "day", "reason"], kid_settings: ["kid_id"], wordbooks: ["name"], kids: ["login_id"] };
   const rlsErr = { data: null, error: { message: "new row violates row-level security policy" } };
 
@@ -123,6 +123,26 @@
       let r = sl.find(x => x.kid_id === args.p_kid && x.day === args.p_day);
       if (!r) sl.push(r = { kid_id: args.p_kid, day: args.p_day, secs: 0, game_secs: 0 });
       r.secs += s0; r.game_secs += g0; return { data: null, error: null };
+    }
+    if (fn === "note_wrong" || fn === "note_clear" || fn === "add_practice") {
+      if (window.FAKE_NO_PRACTICE) return { data: null, error: { message: "Could not find the function public." + fn } };
+      if (!(isParent() || isFamily() || args.p_kid === myKid())) return { data: null, error: { message: "권한이 없어요" } };
+      if (fn === "note_wrong") {
+        const W = DB.wrong_notes || (DB.wrong_notes = []);
+        const r = W.find(x => x.kid_id === args.p_kid && x.subject === args.p_subject && x.key === args.p_key);
+        if (r) { r.miss++; r.cleared = false; r.data = args.p_data; }
+        else W.push({ id: nid++, kid_id: args.p_kid, subject: args.p_subject, key: args.p_key, data: args.p_data, miss: 1, cleared: false, last_wrong: args.p_day });
+      } else if (fn === "note_clear") {
+        (DB.wrong_notes || []).forEach(x => { if (x.kid_id === args.p_kid && args.p_ids.includes(x.id)) x.cleared = true; });
+      } else {
+        const P = DB.practice_log || (DB.practice_log = []);
+        const t = Math.max(0, Math.min(args.p_total || 0, 50)), rr = Math.max(0, Math.min(args.p_right || 0, t));
+        if (!t) return { data: null, error: null };
+        let r = P.find(x => x.kid_id === args.p_kid && x.day === args.p_day && x.subject === args.p_subject);
+        if (!r) P.push(r = { kid_id: args.p_kid, day: args.p_day, subject: args.p_subject, right_n: 0, total_n: 0 });
+        r.right_n += rr; r.total_n += t;
+      }
+      return { data: null, error: null };
     }
     if (fn === "is_family") return { data: isFamily(), error: null };
     if (fn === "register_family") {

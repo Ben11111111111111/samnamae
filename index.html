@@ -31,6 +31,8 @@
   <script src="content/reading.js"></script>
   <script src="content/audio.js"></script>
   <script src="content/play.js"></script>
+  <script src="content/hangul.js"></script>
+  <script src="content/practice.js"></script>
   <style>
     html, body { -webkit-tap-highlight-color: transparent; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; background: #f1f5f9; }
@@ -103,6 +105,10 @@ function navBack() {
     case "game": quitGame(); return true;
     case "result": openPlayground().catch(fail); return true;
     case "play": leavePlayground().catch(fail); return true;
+    case "more": leaveMore().catch(fail); return true;
+    case "px": Promise.resolve(PX && PX.mode === "note" ? noteQuit() : pxLeave()).catch(fail); return true;
+    case "notes": openMore().catch(fail); return true;
+    case "noteres": openNotes().catch(fail); return true;
     case "parent": if (S.ptab !== "today") { S.ptab = "today"; renderParent(); return true; } return false;
   }
   return false;
@@ -318,6 +324,8 @@ async function openKid(kid) {
   await ensureTasks(kid, S.settings[kid.id]);
   await loadKidTasks();
   await loadStudy(kid.id);
+  cleanLocal();
+  await loadNotes(false);
   renderKidHome();
 }
 async function loadKidTasks() {
@@ -435,6 +443,9 @@ async function renderKidHome() {
       <button id="playBtn" onclick="openPlayground()" class="w-full text-left rounded-3xl p-4 text-white shadow-md bg-gradient-to-r from-fuchsia-500 via-violet-500 to-sky-500 flex items-center gap-3 active:scale-[.98] transition">
         <div class="text-4xl">🎮</div><div class="flex-1"><p class="font-black text-xl">게임 놀이터</p><p class="text-xs text-white/90">풍선 터뜨리기 · 수학 로켓 · 짝 맞추기 · 철자 블록</p></div>
         <span class="text-xs font-bold bg-white/25 rounded-full px-2.5 py-1">🎁 ${gameRewardsToday()}/${GAME_REWARD_MAX}</span></button>
+      <button id="moreBtn" onclick="openMore().catch(fail)" class="w-full text-left rounded-3xl p-4 text-white shadow-md bg-gradient-to-r from-emerald-500 to-teal-500 flex items-center gap-3 active:scale-[.98] transition">
+        <div class="text-4xl">💪</div><div class="flex-1"><p class="font-black text-xl">더 풀기 · 오답노트</p><p class="text-xs text-white/90">10개 맞힐 때마다 +1P · 📒 틀린 문제 ${(S.notes || []).length}개</p></div>
+        <span class="text-xs font-bold bg-white/25 rounded-full px-2.5 py-1">🎁 ${extraToday()}/${extraCap()}P</span></button>
       ${late.length ? `<h2 class="font-black text-lg pt-2">🐢 밀린 과제 <span class="text-xs font-bold text-slate-500">(지금 해도 기록은 남지만 포인트는 없어요)</span></h2>
         <div class="space-y-2">${late.map(t => `<button onclick="startTask(${t.id})" class="w-full flex items-center gap-3 bg-white rounded-xl p-3 shadow-sm text-left">
           <span class="text-2xl">${SUBJ[t.subject].icon}</span><div class="flex-1 min-w-0"><p class="font-bold">${md(t.day)} ${SUBJ[t.subject].name}</p><p class="text-xs text-slate-500 truncate">${taskLabel(t)}</p></div>
@@ -514,6 +525,12 @@ async function startEn(t) {
   view(`${topBar(t, "영어 단어 외우기")}<p class="text-center text-slate-500 font-bold pt-16">🔊 발음 준비 중...</p>`);
   await prefetchAudio(list.map(w => w.en));
   E = { t, all, list, i: 0, phase: "cards", t0: Date.now(), tries: 0, seen: new Set([0]) };
+  const sv = PROG.get(t.id);
+  if (sv && sv.kind === "en" && sv.n === list.length) {
+    E.i = Math.min(sv.i || 0, list.length - 1); E.seen = new Set(sv.seen || [0]); E.tries = sv.tries || 0; E.t0 = Date.now() - (sv.el || 0);
+    if (sv.phase === "test" && Array.isArray(sv.qs) && sv.qs.length && sv.qi < sv.qs.length) { E.phase = "test"; E.qs = sv.qs; E.qi = sv.qi; E.right = sv.right || 0; E.wrong = sv.wrong || []; }
+    if (E.i || E.phase === "test") toast(E.phase === "test" ? `지난번에 보던 시험 ${E.qi + 1}번부터 이어서 해요 👍` : `지난번에 보던 ${E.i + 1}번 카드부터 이어서 해요 👍`);
+  }
   renderEn();
 }
 // 🔊 발음: 미국인 원어민 녹음(Wikimedia Commons, 위키낱말사전 녹음)을 먼저 쓰고, 없으면 폰에 든 음성으로 읽기
@@ -609,8 +626,12 @@ function speak(word) {
   if (url === undefined) lookupCommons([word]);   // 다음번엔 녹음으로
   ttsSpeak(word);
 }
+function enSave() {
+  PROG.set(E.t.id, { kind: "en", n: E.list.length, phase: E.phase, i: E.i, seen: [...E.seen], tries: E.tries, el: Date.now() - E.t0, qs: E.qs, qi: E.qi, right: E.right, wrong: E.wrong });
+}
 function renderEn() {
   const t = E.t;
+  if (E.phase === "result") PROG.del(t.id); else enSave();
   if (E.phase === "cards") {
     const w = E.list[E.i];
     view(`${topBar(t, "영어 단어 외우기")}
@@ -618,8 +639,8 @@ function renderEn() {
         <p class="text-center text-sm font-bold text-slate-500 mb-3">${E.i + 1} / ${E.list.length} · 카드를 누르면 뜻이 보여요</p>
         <div id="enCard" class="card3d h-64 mb-4" onclick="this.classList.toggle('flip')">
           <div class="card3d-in h-64">
-            <div class="card3d-f bg-white rounded-3xl shadow-md flex flex-col items-center justify-center p-6"><p class="text-5xl font-black text-sky-700 break-all text-center">${esc(w.en)}</p><p class="text-xs text-slate-400 mt-4">눌러서 뜻 보기</p></div>
-            <div class="card3d-b bg-sky-600 text-white rounded-3xl shadow-md flex flex-col items-center justify-center p-6"><p class="text-3xl font-black text-center break-keep">${esc(w.ko)}</p><p class="text-sky-100 mt-3 text-lg">${esc(w.en)}</p></div>
+            <div class="card3d-f bg-white rounded-3xl shadow-md flex flex-col items-center justify-center p-6"><p class="text-5xl font-black text-sky-700 break-all text-center">${esc(w.en)}</p>${hgTag(w.en, "text-lg text-slate-400 font-bold mt-2")}<p class="text-xs text-slate-400 mt-4">눌러서 뜻 보기</p></div>
+            <div class="card3d-b bg-sky-600 text-white rounded-3xl shadow-md flex flex-col items-center justify-center p-6"><p class="text-3xl font-black text-center break-keep">${esc(w.ko)}</p><p class="text-sky-100 mt-3 text-lg">${esc(w.en)} ${hgTag(w.en, "text-sm")}</p></div>
           </div>
         </div>
         <div class="flex gap-2 mb-4">
@@ -631,7 +652,7 @@ function renderEn() {
         <button onclick="enStartTest()" class="w-full ${E.seen.size >= E.list.length ? "bg-indigo-600 text-white" : "bg-indigo-100 text-indigo-700"} font-black text-lg rounded-2xl py-4">✏️ 단어 시험 보기 ${E.seen.size >= E.list.length ? "" : `(${E.seen.size}/${E.list.length}개 봤어요)`}</button>
         <p class="text-center text-xs text-slate-500 mt-2">${Math.round(PASS_RATE * 100)}% 이상 맞히면 통과!</p>
         <details class="mt-5 bg-white rounded-2xl p-4 shadow-sm"><summary class="font-bold text-sm cursor-pointer">📋 오늘 단어 한눈에 보기</summary>
-          <div class="mt-3 divide-y divide-slate-100 text-sm">${E.list.map(x => `<div class="flex justify-between py-1.5"><b>${esc(x.en)}</b><span class="text-slate-600">${esc(x.ko)}</span></div>`).join("")}</div></details>
+          <div class="mt-3 divide-y divide-slate-100 text-sm">${E.list.map(x => `<div class="flex justify-between py-1.5"><span><b>${esc(x.en)}</b> ${hgTag(x.en, "text-xs text-slate-400")}</span><span class="text-slate-600">${esc(x.ko)}</span></div>`).join("")}</div></details>
       </div>`);
     speak(w.en);
     return;
@@ -643,9 +664,12 @@ function renderEn() {
         <div class="h-2 bg-slate-200 rounded-full mb-4"><div class="h-2 bg-indigo-500 rounded-full" style="width:${Math.round(E.qi / E.qs.length * 100)}%"></div></div>
         <p class="text-sm font-bold text-slate-500 mb-2">${E.qi + 1} / ${E.qs.length} · ${qz.dir === "en2ko" ? "뜻으로 알맞은 것은?" : "영어 단어로 알맞은 것은?"}</p>
         <div class="bg-white rounded-3xl shadow-sm p-6 text-center mb-4"><p class="${qz.dir === "en2ko" ? "text-4xl text-sky-700" : "text-3xl"} font-black break-keep">${esc(qz.prompt)}</p>
-          ${qz.dir === "en2ko" ? `<button onclick="speak(E.qs[E.qi].w.en)" class="mt-2 text-sm">🔊</button>` : ""}</div>
-        <div id="choices" class="grid gap-2">${qz.choices.map((c, i) => `<button onclick="enAnswer(${i})" data-i="${i}" class="choice bg-white rounded-2xl py-4 px-4 text-lg font-bold shadow-sm text-left">${esc(c)}</button>`).join("")}</div>
+          ${qz.dir === "en2ko" ? `${hgTag(qz.w.en, "block text-base text-slate-400 font-bold mt-1")}<button onclick="speak(E.qs[E.qi].w.en)" class="mt-2 text-2xl">🔊</button>` : `<p class="text-xs text-slate-400 mt-2">보기 옆 🔊를 눌러 소리를 들어 봐요</p>`}</div>
+        <div id="choices" class="grid gap-2">${qz.choices.map((c, i) => qz.dir === "ko2en"
+          ? `<div class="flex gap-2"><button onclick="enAnswer(${i})" data-i="${i}" class="choice flex-1 bg-white rounded-2xl py-4 px-4 text-lg font-bold shadow-sm text-left">${esc(c)} ${hgTag(c, "text-sm text-slate-400")}</button><button onclick="speak(E.qs[E.qi].choices[${i}])" class="w-14 shrink-0 bg-white rounded-2xl shadow-sm text-xl">🔊</button></div>`
+          : `<button onclick="enAnswer(${i})" data-i="${i}" class="choice bg-white rounded-2xl py-4 px-4 text-lg font-bold shadow-sm text-left">${esc(c)}</button>`).join("")}</div>
       </div>`);
+    if (qz.dir === "en2ko") speak(qz.w.en);
     return;
   }
   // 결과
@@ -655,7 +679,7 @@ function renderEn() {
       <div class="text-6xl mt-4 pop">${pass ? "🎉" : "💪"}</div>
       <p class="text-3xl font-black mt-2">${E.right} / ${E.qs.length}</p>
       <p class="font-bold mt-1 ${pass ? "text-emerald-700" : "text-rose-600"}">${pass ? "통과! 정말 잘했어요" : `${Math.ceil(E.qs.length * PASS_RATE)}개 이상 맞혀야 통과예요. 다시 해 봐요!`}</p>
-      ${E.wrong.length ? `<div class="bg-white rounded-2xl shadow-sm p-4 mt-5 text-left"><p class="font-bold text-sm mb-2">틀린 단어</p>${E.wrong.map(w => `<div class="flex justify-between py-1 text-sm"><b>${esc(w.en)}</b><span>${esc(w.ko)}</span></div>`).join("")}</div>` : ""}
+      ${E.wrong.length ? `<div class="bg-white rounded-2xl shadow-sm p-4 mt-5 text-left"><p class="font-bold text-sm mb-2">틀린 단어</p>${E.wrong.map(w => `<div class="flex justify-between py-1 text-sm"><span><b>${esc(w.en)}</b> ${hgTag(w.en, "text-xs text-slate-400")}</span><span>${esc(w.ko)}</span></div>`).join("")}<p class="text-xs text-rose-600 mt-2">📒 틀린 단어는 오답노트에 모였어요</p></div>` : ""}
       ${pass ? `<button onclick="backHome()" class="w-full mt-6 bg-indigo-600 text-white font-black text-lg rounded-2xl py-4">홈으로</button>`
         : `<button onclick="enRetry()" class="w-full mt-6 bg-indigo-600 text-white font-black text-lg rounded-2xl py-4">다시 외우고 시험 보기</button>`}
     </div>`);
@@ -679,7 +703,7 @@ function enAnswer(i) {
   const qz = E.qs[E.qi];
   if (qz.done) return; qz.done = true;
   const ok = i === qz.ans;
-  if (ok) E.right++; else E.wrong.push(qz.w);
+  if (ok) E.right++; else { E.wrong.push(qz.w); noteWrong("en", qz.w); }
   document.querySelectorAll("#choices .choice").forEach(b => {
     const k = Number(b.dataset.i);
     if (k === qz.ans) b.className += " !bg-emerald-500 !text-white";
@@ -707,6 +731,11 @@ function startMath(t) {
   const probs = SN_MATH.makeSet(s.kinds, s.count || 20);
   if (!probs.length) return toast("문제를 만들지 못했어요. 아빠에게 말해 줘요.");
   MA = { t, probs, queue: probs.map((_, i) => i), round: 1, first: {}, t0: Date.now(), cur: null, wrongNow: [] };
+  const sv = PROG.get(t.id);
+  if (sv && sv.kind === "math" && Array.isArray(sv.probs) && sv.probs.length && Array.isArray(sv.queue)) {
+    MA = { t, probs: sv.probs, queue: sv.queue, round: sv.round || 1, first: sv.first || {}, t0: Date.now() - (sv.el || 0), cur: null, wrongNow: sv.wrongNow || [] };
+    toast(MA.round === 1 ? `지난번에 풀던 ${MA.probs.length - MA.queue.length + 1}번 문제부터 이어서 해요 👍` : "지난번에 풀던 다시 풀기부터 이어서 해요 👍");
+  }
   nextMath();
 }
 function nextMath() {
@@ -717,7 +746,11 @@ function nextMath() {
   MA.cur = MA.queue.shift();
   renderMath();
 }
+function mathSave(withCur) {
+  PROG.set(MA.t.id, { kind: "math", probs: MA.probs, queue: withCur && MA.cur != null ? [MA.cur, ...MA.queue] : MA.queue, round: MA.round, first: MA.first, wrongNow: MA.wrongNow, el: Date.now() - MA.t0 });
+}
 function renderMathRound() {
+  mathSave(false);
   view(`${topBar(MA.t, "수학 연산")}
     <div class="px-4 pb-8 text-center pt-8">
       <div class="text-5xl mb-3">🔁</div>
@@ -735,6 +768,7 @@ function mathInputs(p) {
   return box("mv", "", "w-full", p.fmt === "dec" ? "decimal" : "numeric");
 }
 function renderMath() {
+  mathSave(true);
   const p = MA.probs[MA.cur], total = MA.probs.length;
   const doneN = MA.round === 1 ? total - MA.queue.length - 1 : null;
   view(`${topBar(MA.t, "수학 연산")}
@@ -747,7 +781,9 @@ function renderMath() {
       ${p.fmt === "frac" ? `<p class="text-xs text-slate-500 text-center mt-2">답이 자연수면 '자연수' 칸에만 써요. 약분 안 해도 같은 크기면 맞아요.</p>` : ""}
       <div id="mFb" class="h-14 flex items-center justify-center font-black text-xl"></div>
       <button id="mBtn" onclick="mathSubmit()" class="w-full bg-violet-600 text-white font-black text-lg rounded-2xl py-4">확인</button>
+      ${padHtml("t" + MA.t.id + "_" + MA.cur)}
     </div>`);
+  padInit("t" + MA.t.id + "_" + MA.cur);
   const f = document.querySelector("#mIn input");
   if (f) f.focus();
   document.querySelectorAll("#mIn input").forEach(el => el.addEventListener("keydown", e => { if (e.key === "Enter") mathSubmit(); }));
@@ -759,9 +795,12 @@ function mathSubmit() {
   const inp = p.fmt === "divr" ? { q: v("mq"), r: v("mr") } : p.fmt === "frac" ? { w: v("mw"), n: v("mn"), d: v("md") } : { v: v("mv") };
   if (Object.values(inp).every(x => String(x).trim() === "")) return;
   const ok = SN_MATH.check(p, inp);
-  if (!(MA.cur in MA.first)) MA.first[MA.cur] = ok;
+  const firstTry = !(MA.cur in MA.first);
+  if (firstTry) MA.first[MA.cur] = ok;
+  if (!ok && firstTry) noteWrong("math", p);
+  if (!ok) MA.wrongNow.push(MA.cur);
+  mathSave(false);
   if (ok) { $("mFb").innerHTML = `<span class="text-emerald-600 pop">⭕ 정답!</span>`; setTimeout(nextMath, 550); $("mBtn").disabled = true; return; }
-  MA.wrongNow.push(MA.cur);
   $("mFb").innerHTML = `<span class="text-rose-600 pop">❌ 정답은 ${esc(SN_MATH.answerText(p))}</span>`;
   $("mBtn").textContent = "다음"; $("mBtn").dataset.next = "1";
 }
@@ -770,6 +809,7 @@ async function mathDone() {
   const kinds = {};
   MA.probs.forEach((p, i) => { const k = kinds[p.kind] || (kinds[p.kind] = [0, 0]); k[1]++; if (MA.first[i]) k[0]++; });
   const secs = Math.round((Date.now() - MA.t0) / 1000);
+  PROG.del(MA.t.id); padDrop("t" + MA.t.id + "_");
   view(`${topBar(MA.t, "수학 연산 결과")}
     <div class="px-4 pb-8 text-center"><div class="text-6xl mt-4 pop">🏆</div>
       <p class="text-3xl font-black mt-2">처음에 ${score} / ${total} 맞힘</p>
@@ -786,6 +826,8 @@ function startRead(t) {
   const P = ((window.SN_READING || {})[s.grade] || [])[s.idx];
   if (!P) return toast("지문을 찾지 못했어요. 아빠에게 말해 줘요.");
   RD = { t, P, pick: {}, t0: Date.now(), graded: false };
+  const sv = PROG.get(t.id);
+  if (sv && sv.kind === "read" && sv.idx === s.idx && sv.pick) { RD.pick = sv.pick; if (Object.keys(sv.pick).length) toast("지난번에 고른 답을 그대로 두었어요 👍"); }
   renderRead();
 }
 function passageHtml(text) {
@@ -817,13 +859,15 @@ function renderRead() {
       ${graded ? `<div class="text-center bg-amber-50 rounded-2xl p-4 font-black text-lg">${RD.score} / ${P.questions.length} 맞혔어요!</div>
         <button onclick="backHome()" class="w-full bg-amber-500 text-white font-black text-lg rounded-2xl py-4">홈으로</button>`
         : `<button onclick="readSubmit()" class="w-full ${allPicked ? "bg-amber-500 text-white" : "bg-slate-200 text-slate-500"} font-black text-lg rounded-2xl py-4">채점하기</button>`}
+      ${padHtml("r" + RD.t.id)}
     </div>`);
+  padInit("r" + RD.t.id);
 }
-function readPick(qi, ci) { RD.pick[qi] = ci; const y = window.scrollY; renderRead(); window.scrollTo(0, y); }
+function readPick(qi, ci) { RD.pick[qi] = ci; PROG.set(RD.t.id, { kind: "read", idx: (RD.t.spec || {}).idx, pick: RD.pick }); const y = window.scrollY; renderRead(); window.scrollTo(0, y); }
 async function readSubmit() {
   const { P, pick } = RD;
   if (!P.questions.every((_, i) => i in pick)) return toast("모든 문제에 답을 골라 주세요.");
-  RD.graded = true;
+  RD.graded = true; PROG.del(RD.t.id);
   const byType = {};
   RD.score = P.questions.filter((qq, i) => { const ok = pick[i] === qq.answer; byType[qq.type] = ok ? 1 : 0; return ok; }).length;
   const y = window.scrollY; renderRead(); window.scrollTo(0, y);
@@ -848,6 +892,9 @@ async function openParent() {
   S.tasks = tasks || []; S.points = pts || []; S.books = books || []; if (fam) S.fam = fam;
   try { const { data: fa } = await db.from("family_accounts").select("uid").limit(1); S.hasFamily = !!(fa && fa.length); } catch (e) { S.hasFamily = false; }
   try { const r = await db.from("study_log").select("kid_id,day,secs,game_secs"); S.studyLog = r.error ? [] : r.data || []; } catch (e) { S.studyLog = []; }
+  S.practiceDb = !!(fam && "extra_cap" in fam);
+  try { const r = await db.from("practice_log").select("*").gte("day", addDays(today(), -30)); S.practice = r.error ? [] : r.data || []; } catch (e) { S.practice = []; }
+  try { const r = await db.from("wrong_notes").select("*").eq("cleared", false); S.allNotes = r.error ? [] : r.data || []; } catch (e) { S.allNotes = []; }
   if (!S.pkid || !S.kids.find(k => k.id === S.pkid)) S.pkid = S.kids[0] ? S.kids[0].id : null;
   await Promise.all(S.kids.map(photoUrl));
   renderParent();
@@ -887,12 +934,24 @@ function pToday() {
       <div class="flex items-center gap-3 mb-3">${avatar(k, S.photoUrls[k.photo] || "", "w-11 h-11")}
         <div class="flex-1"><p class="font-black">${esc(k.name)} <span class="text-xs text-slate-500">초${k.grade}</span></p>
         <p class="text-xs text-slate-500">오늘 +${tp}P · 누적 ${totalPoints(k.id)}P · 연속 🔥${streakOf(ts)}일</p>
-        <p class="text-xs text-slate-500">⏱️ 오늘 공부 <b class="text-indigo-700">${fmtMin(secs)}</b>${gsecs ? ` (게임 ${fmtMin(gsecs)})` : ""} · 누적 ${fmtMin(allSecs)} ${levelOf(allSecs).icon}</p></div>
+        <p class="text-xs text-slate-500">⏱️ 오늘 공부 <b class="text-indigo-700">${fmtMin(secs)}</b>${gsecs ? ` (게임 ${fmtMin(gsecs)})` : ""} · 누적 ${fmtMin(allSecs)} ${levelOf(allSecs).icon}</p>
+        <p class="text-xs text-slate-500">${practiceLine(k.id)}</p></div>
         ${lateN ? `<span class="text-xs font-bold bg-rose-100 text-rose-700 rounded-lg px-2 py-1">밀린 ${lateN}</span>` : ""}</div>
       <div class="grid grid-cols-3 gap-2 text-center text-sm">${SUBJ_ORDER.map((s, i) => `<div class="bg-slate-50 rounded-xl py-2"><p class="text-xs text-slate-500">${SUBJ[s].icon} ${SUBJ[s].name}</p><p>${statusCell(tt[i])}</p></div>`).join("")}</div>
     </div>`;
   }).join("")}
   <p class="text-xs text-slate-500 px-1">과제는 아이가 앱을 그날 처음 열 때 설정대로 만들어져요. (안 연 날도 이틀 전까지는 밀린 과제로 생겨요)</p></div>`;
+}
+function practiceLine(kidId) {
+  const pr = (S.practice || []).filter(r => r.kid_id === kidId && r.day === today());
+  const g = s => pr.find(r => r.subject === s) || {};
+  const en = g("en"), ma = g("math"), nt = g("note");
+  const notes = (S.allNotes || []).filter(n => n.kid_id === kidId).length;
+  const parts = [];
+  if (en.total_n) parts.push(`영어 ${en.right_n}/${en.total_n}`);
+  if (ma.total_n) parts.push(`수학 ${ma.right_n}/${ma.total_n}`);
+  if (nt.total_n) parts.push(`오답 시험 ${nt.right_n}/${nt.total_n}`);
+  return `💪 더 풀기 ${parts.length ? `<b class="text-emerald-700">${parts.join(" · ")}</b>` : "오늘 아직 없음"} · 📒 오답 ${notes}개`;
 }
 function pCal() {
   const k = S.kids.find(x => x.id === S.pkid); if (!k) return kidPicker();
@@ -932,6 +991,9 @@ function pWeak() {
   ts.filter(t => t.subject === "read").forEach(t => Object.entries((t.detail || {}).byType || {}).forEach(([ty, v]) => { const m = rt[ty] || (rt[ty] = [0, 0]); m[0] += v; m[1] += 1; }));
   const bar = (r, n) => { const p = n ? Math.round(r / n * 100) : 0; return `<div class="flex items-center gap-2"><div class="flex-1 h-2 bg-slate-100 rounded-full"><div class="h-2 rounded-full ${p < 70 ? "bg-rose-500" : p < 90 ? "bg-amber-400" : "bg-emerald-500"}" style="width:${p}%"></div></div><b class="w-20 text-right text-xs">${p}% (${r}/${n})</b></div>`; };
   return `${kidPicker()}<div class="space-y-3">
+    ${(() => { const ns = (S.allNotes || []).filter(n => n.kid_id === k.id).sort((a, b) => b.miss - a.miss);
+      return `<div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">📒 오답노트 (아직 못 고친 것 ${ns.length}개)</p>${ns.length ? ns.slice(0, 20).map(n => { const d = n.data || {};
+        return `<div class="flex justify-between gap-2 text-sm py-1"><span class="break-keep">${n.subject === "en" ? `🔤 <b>${esc(d.en)}</b> ${esc(d.ko)}` : `🔢 ${esc(d.q)} = <b>${esc(d.fmt ? SN_MATH.answerText(d) : "")}</b>`}</span><span class="text-rose-600 font-bold shrink-0">${n.miss}번</span></div>`; }).join("") : `<p class="text-sm text-slate-400">${S.practiceDb ? "오답노트가 비어 있어요." : "오답노트를 쓰려면 Supabase에 update_practice.sql을 한 번 실행해야 해요."}</p>`}</div>`; })()}
     <div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">🔤 자주 틀린 영단어 (30일)</p>${ww.length ? ww.map(([w, n]) => `<div class="flex justify-between text-sm py-1"><b>${esc(w)}</b><span class="text-rose-600 font-bold">${n}번</span></div>`).join("") : `<p class="text-sm text-slate-400">아직 틀린 단어가 없어요.</p>`}</div>
     <div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">🔢 연산 종류별 처음 정답률</p>${mm.length ? mm.map(([kk, r, n]) => `<div class="text-sm py-1"><p class="mb-1">${esc((SN_MATH.KINDS[kk] || {}).label || kk)}</p>${bar(r, n)}</div>`).join("") : `<p class="text-sm text-slate-400">아직 기록이 없어요.</p>`}</div>
     <div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">📖 독해 유형별 정답률</p>${Object.keys(rt).length ? Object.keys(READ_TYPE).filter(ty => rt[ty]).map(ty => `<div class="text-sm py-1"><p class="mb-1">${READ_TYPE[ty]}</p>${bar(rt[ty][0], rt[ty][1])}</div>`).join("") : `<p class="text-sm text-slate-400">아직 기록이 없어요.</p>`}</div>
@@ -950,7 +1012,8 @@ function pSet() {
       <select id="sBook" class="w-full border rounded-xl px-3 py-2.5 mb-2"><option value="">영어 과제 안 함</option>${books.map(b => `<option value="${esc(b.key)}" ${st.en_book === b.key ? "selected" : ""}>${esc(b.name)}${b.size ? ` (${b.size}개)` : ""}</option>`).join("")}</select>
       <label class="block text-slate-600 mb-1">하루에 외울 단어 수</label>
       <input id="sPer" type="number" min="1" max="50" value="${st.en_per_day || 10}" class="w-28 border rounded-xl px-3 py-2.5">
-      <p class="text-xs text-slate-500 mt-1">다음 날은 이어서 나가요. 단어장을 바꾸면 1번부터 시작해요.</p></div>
+      <p class="text-xs text-slate-500 mt-1">다음 날은 이어서 나가요. 단어장을 바꾸면 1번부터 시작해요.</p>
+      ${S.practiceDb ? `<label class="flex items-center gap-2 mt-3"><input id="sHg" type="checkbox" class="w-5 h-5" ${st.show_hangul !== false ? "checked" : ""}>영어 단어 옆에 한글 발음 보이기 (예: apple [애플])</label>` : ""}</div>
     <div><p class="font-black text-base mb-2">🔢 수학 연산</p>
       ${[3, 4, 5, 6].map(g => `<p class="text-xs font-bold text-slate-500 mt-2 mb-1">초${g} 수준 ${String(k.grade) === String(g) || contentGrade(k.grade) === String(g) ? "· 이 아이 학년" : ""}</p>
         <div class="grid gap-1">${(byG[g] || []).map(([kk, v]) => `<label class="flex items-center gap-2"><input type="checkbox" class="sKind w-5 h-5" value="${kk}" ${kinds.includes(kk) ? "checked" : ""}>${esc(v.label)}</label>`).join("")}</div>`).join("")}
@@ -971,6 +1034,7 @@ async function saveSettings(kidId) {
       math_kinds: [...document.querySelectorAll(".sKind:checked")].map(x => x.value), math_count: Math.max(5, Number($("sCnt").value) || 20),
       read_on: $("sRead").checked, rest_days: [...document.querySelectorAll(".sRest:checked")].map(x => x.value).join(","), updated_at: new Date().toISOString(),
     };
+    if (S.practiceDb && $("sHg")) row.show_hangul = $("sHg").checked;
     await q(db.from("kid_settings").upsert(row, { onConflict: "kid_id" }), "설정 저장");
     S.settings[kidId] = row; toast("💾 저장했어요. 내일 과제부터 이 설정으로 나가요.");
   } catch (e) { fail(e); }
@@ -1052,14 +1116,16 @@ function pGift() {
       <label class="flex items-center justify-between">과목 하나 끝낼 때 <input id="fSub" type="number" step="0.5" value="${num(f.pt_subject)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       <label class="flex items-center justify-between">그날 과제 모두 끝내면 보너스 <input id="fBon" type="number" step="0.5" value="${num(f.pt_bonus)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       <label class="flex items-center justify-between">선물 목표 포인트 <input id="fGoal" type="number" value="${goal}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
+      ${S.practiceDb ? `<label class="flex items-center justify-between">더 풀기·오답노트 하루 추가 포인트 한도 <input id="fExtra" type="number" step="1" min="0" value="${num(f.extra_cap)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>` : ""}
       <input id="fNote" value="${esc(f.gift_note || "")}" placeholder="선물 안내 (예: 원하는 책 한 권 또는 1만 원 이하 선물)" class="w-full border rounded-xl px-3 py-2">
       <button onclick="saveFam()" class="w-full bg-indigo-600 text-white font-black rounded-xl py-3">💾 저장</button>
-      <p class="text-xs text-slate-500">늦게 한 과제는 포인트가 없어요. 한 과목·한 날짜 포인트는 한 번만 받아요.</p></div>
+      <p class="text-xs text-slate-500">늦게 한 과제는 포인트가 없어요. 한 과목·한 날짜 포인트는 한 번만 받아요. 더 풀기는 10개 맞힐 때마다 1P, 오답노트 시험 통과 1P (둘 합쳐 하루 한도까지) · 게임은 따로 하루 1P까지.</p></div>
   </div>`;
 }
 async function saveFam() {
   try {
     const row = { pt_subject: num($("fSub").value), pt_bonus: num($("fBon").value), goal: Math.max(1, num($("fGoal").value)), gift_note: $("fNote").value.trim() };
+    if (S.practiceDb && $("fExtra")) row.extra_cap = Math.max(0, Math.min(20, num($("fExtra").value)));
     await q(db.from("family_settings").update(row).eq("id", 1), "포인트 규칙 저장");
     Object.assign(S.fam, row); toast("💾 저장했어요."); renderParent();
   } catch (e) { fail(e); }

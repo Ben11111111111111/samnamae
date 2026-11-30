@@ -48,6 +48,9 @@ for (const [k, def] of Object.entries(M.KINDS)) {
       else if ((m = p.q.match(/^비율 ([\d.]+) →/))) ok(Math.round(Number(m[1]) * 100) === p.ans, tag);
       else if ((m = p.q.match(/^비 (\d+) : (\d+)/))) ok(Number(m[1]) * 100 / Number(m[2]) === p.ans && Number.isInteger(p.ans), tag);
       else ok(false, tag);
+    } else if (k === "fracof") {
+      const m = p.q.match(/^(\d+)의 (\d+)\/(\d+)는\?$/);
+      ok(m && Number(m[1]) * Number(m[2]) / Number(m[3]) === p.ans && Number.isInteger(p.ans) && Number(m[2]) < Number(m[3]), tag);
     } else if (k === "gcd" || k === "lcm") {
       const [a, b] = p.q.match(/\d+/g).map(Number), G = g(a, b);
       ok((k === "gcd" ? G : a * b / G) === p.ans && a !== b, tag);

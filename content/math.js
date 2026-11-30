@@ -51,6 +51,15 @@
       const a = b * c + r; if (a > 99) return KINDS.div21r.make();
       return { q: `${a} ÷ ${b}`, fmt: "divr", ans: { q: c, r } };
     } },
+    fracof: { grade: 3, label: "분수만큼은 얼마? (예: 12의 2/3)", make() {
+      const d = ri(2, 6), n = ri(1, d - 1), k = ri(2, d <= 3 ? 9 : 6);
+      return { q: `${d * k}의 ${n}/${d}는?`, fmt: "int", ans: n * k };
+    } },
+    frac3: { grade: 3, label: "분모가 같은 분수 덧셈·뺄셈 (쉬운 것)", make() {
+      const d = ri(3, 12);
+      if (Math.random() < 0.5) { const a = ri(1, d - 1), b = ri(1, d - a); return { q: `${a}/${d} + ${b}/${d}`, fmt: "frac", ans: red(a + b, d) }; }
+      const a = ri(2, d - 1), b = ri(1, a - 1); return { q: `${a}/${d} − ${b}/${d}`, fmt: "frac", ans: red(a - b, d) };
+    } },
     // ---------- 초4 ----------
     place: { grade: 4, label: "큰 수 자리값", make() {
       const units = [["일", 0], ["십", 1], ["백", 2], ["천", 3], ["만", 4], ["십만", 5], ["백만", 6], ["천만", 7], ["억", 8], ["십억", 9]];
