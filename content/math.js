@@ -88,11 +88,63 @@
       if (a === b) a += 1;
       return { q: `${decStr(a, p)} − ${decStr(b, p)}`, fmt: "dec", ans: decStr(a - b, p) };
     } },
-    // ---------- 초6 ----------
-    fracmul: { grade: 6, label: "분수의 곱셈", make() {
+    // ---------- 초5 ----------
+    gcd: { grade: 5, label: "최대공약수", make() {
+      for (;;) {
+        const g = ri(2, 12), a = g * ri(2, 9), b = g * ri(2, 9);
+        if (a !== b && gcd(a, b) === g && a <= 99 && b <= 99) return { q: `${a}, ${b}의 최대공약수는?`, fmt: "int", ans: g };
+      }
+    } },
+    lcm: { grade: 5, label: "최소공배수", make() {
+      for (;;) {
+        const a = ri(2, 15), b = ri(2, 15), l = a * b / gcd(a, b);
+        if (a !== b && l <= 120 && l !== Math.max(a, b)) return { q: `${a}, ${b}의 최소공배수는?`, fmt: "int", ans: l };
+      }
+    } },
+    reduce: { grade: 5, label: "약분 (기약분수로)", make() {
+      for (;;) {
+        const d0 = ri(3, 12), n0 = ri(1, d0 - 1), k = ri(2, 6);
+        if (gcd(n0, d0) === 1) return { q: `${n0 * k}/${d0 * k} → 기약분수로 나타내면?`, fmt: "frac", ans: { n: n0, d: d0 }, reduce: true };
+      }
+    } },
+    fracaddd: { grade: 5, label: "분모가 다른 분수의 덧셈", make() {
+      const d1 = ri(2, 9), d2 = ri(2, 9); if (d1 === d2) return KINDS.fracaddd.make();
+      const w1 = ri(0, 2), w2 = ri(0, 2), n1 = ri(1, d1 - 1), n2 = ri(1, d2 - 1);
+      const tot = red((w1 * d1 + n1) * d2 + (w2 * d2 + n2) * d1, d1 * d2);
+      return { q: `${mixedText(w1, n1, d1)} + ${mixedText(w2, n2, d2)}`, fmt: "frac", ans: tot };
+    } },
+    fracsubd: { grade: 5, label: "분모가 다른 분수의 뺄셈", make() {
+      for (;;) {
+        const d1 = ri(2, 9), d2 = ri(2, 9); if (d1 === d2) continue;
+        const w1 = ri(1, 3), w2 = ri(0, w1), n1 = ri(1, d1 - 1), n2 = ri(1, d2 - 1);
+        const num = (w1 * d1 + n1) * d2 - (w2 * d2 + n2) * d1;
+        if (num > 0) return { q: `${mixedText(w1, n1, d1)} − ${mixedText(w2, n2, d2)}`, fmt: "frac", ans: red(num, d1 * d2) };
+      }
+    } },
+    decmul: { grade: 5, label: "소수의 곱셈", make() {
+      if (Math.random() < 0.5) { const a = ri(11, 99), k = ri(2, 9); return { q: `${decStr(a, 1)} × ${k}`, fmt: "dec", ans: decStr(a * k, 1) }; }
+      const a = ri(11, 99), b = ri(2, 99);
+      const bs = decStr(b, b < 10 ? 1 : 2) === "0" ? "0.2" : decStr(b, b < 10 ? 1 : 2);
+      const bp = bs.includes(".") ? bs.split(".")[1].length : 0, bv = Number(bs.replace(".", ""));
+      return { q: `${decStr(a, 1)} × ${bs}`, fmt: "dec", ans: decStr(a * bv, 1 + bp) };
+    } },
+    round: { grade: 5, label: "어림하기 (올림·버림·반올림)", make() {
+      const n = ri(1001, 9999), how = pick(["올림", "버림", "반올림"]), [pl, u] = pick([["십", 10], ["백", 100], ["천", 1000]]);
+      const ans = how === "올림" ? Math.ceil(n / u) * u : how === "버림" ? Math.floor(n / u) * u : Math.round(n / u) * u;
+      return { q: `${fmtNum(n)} → ${how}하여 ${pl}의 자리까지 나타내면?`, fmt: "int", ans };
+    } },
+    average: { grade: 5, label: "평균 구하기", make() {
+      const k = ri(3, 5), avg = ri(10, 90), xs = [];
+      for (let i = 0; i < k - 1; i++) xs.push(avg + ri(-9, 9));
+      xs.push(avg * k - xs.reduce((a, b) => a + b, 0));
+      if (xs.some(x => x <= 0 || x > 120)) return KINDS.average.make();
+      return { q: `${xs.join(", ")}의 평균은?`, fmt: "int", ans: avg };
+    } },
+    fracmul: { grade: 5, label: "분수의 곱셈", make() {
       const d1 = ri(2, 9), d2 = ri(2, 9), n1 = ri(1, d1 - 1) || 1, n2 = ri(1, d2 - 1) || 1;
       return { q: `${n1}/${d1} × ${n2}/${d2}`, fmt: "frac", ans: red(n1 * n2, d1 * d2) };
     } },
+    // ---------- 초6 ----------
     fracdiv: { grade: 6, label: "분수의 나눗셈", make() {
       const d1 = ri(2, 9), n1 = ri(1, 2 * d1);
       if (Math.random() < 0.35) {   // 분수 ÷ 자연수
@@ -114,11 +166,19 @@
       const t = ri(0, 2);
       if (t === 0) { const p = pick([10, 20, 25, 30, 40, 50, 60, 75]), b = ri(1, 12) * (100 / gcd(p, 100));
         return { q: `${b}의 ${p}%는?`, fmt: "int", ans: b * p / 100 }; }
-      if (t === 1) { const v = ri(1, 99); return { q: `비율 ${decStr(v, 2)}를 백분율로 나타내면 몇 %?`, fmt: "int", ans: v }; }
+      if (t === 1) { const v = ri(1, 99); return { q: `비율 ${decStr(v, 2)} → 백분율로 나타내면 몇 %?`, fmt: "int", ans: v }; }
       const b = pick([2, 4, 5, 10, 20, 25, 50]), a = ri(1, b - 1);
-      return { q: `비 ${a} : ${b}의 비율을 백분율로 나타내면 몇 %?`, fmt: "int", ans: a * 100 / b };
+      return { q: `비 ${a} : ${b} → 비율을 백분율로 나타내면 몇 %?`, fmt: "int", ans: a * 100 / b };
     } },
-    mixed: { grade: 6, label: "혼합 계산 (계산 순서)", make() {
+    proportion: { grade: 6, label: "비례식과 비례배분", make() {
+      if (Math.random() < 0.5) {
+        const a = ri(2, 9), b = ri(2, 9), k = ri(2, 8); if (a === b) return KINDS.proportion.make();
+        return { q: `비례식 ${a} : ${b} = ${a * k} : □ 에서 □는?`, fmt: "int", ans: b * k };
+      }
+      const a = ri(1, 7), b = ri(1, 7), k = ri(2, 12); if (a === b) return KINDS.proportion.make();
+      return { q: `${(a + b) * k} → ${a} : ${b}로 비례배분하면 앞의 몫은?`, fmt: "int", ans: a * k };
+    } },
+    mixed: { grade: 5, label: "혼합 계산 (계산 순서)", make() {
       const t = ri(0, 2);
       if (t === 0) { const a = ri(10, 60), c = ri(2, 9), dq = ri(2, 9), e = ri(2, 6), f = ri(1, 9);
         // a + (c×dq) ÷ c × e − f
@@ -135,7 +195,8 @@
   const DEFAULT_KINDS = {
     3: ["add3", "sub3", "times", "mul21", "mul31", "mul22", "div1", "div21r"],
     4: ["place", "mul32", "div32r", "fracadd", "fracsub", "decaddsub"],
-    6: ["fracmul", "fracdiv", "decdiv", "percent", "mixed"],
+    5: ["mixed", "gcd", "lcm", "reduce", "fracaddd", "fracsubd", "fracmul", "decmul", "round", "average"],
+    6: ["fracdiv", "decdiv", "percent", "proportion", "fracmul", "mixed"],   // 초5 곱셈·혼합 계산은 복습으로
   };
 
   // 정해진 종류를 골고루 섞어 count 문제
@@ -163,6 +224,7 @@
       const w = Number(numOf(inp.w) ?? 0), n = numOf(inp.n), d = numOf(inp.d);
       if (n === null && d === null) return p.ans.d === 1 && w === p.ans.n;   // 자연수 답
       if (n === null || d === null || Number(d) === 0) return false;
+      if (p.reduce && (gcd(Number(n), Number(d)) !== 1 || w)) return false;   // 약분 문제는 기약분수로 써야 정답
       const tn = w * Number(d) + Number(n), td = Number(d);
       return tn * p.ans.d === p.ans.n * td;   // 같은 크기면 정답 (약분 안 해도 맞음)
     }

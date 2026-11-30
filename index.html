@@ -59,7 +59,13 @@ const kidPw = pin => `sn#${pin}#k`;
 const FAMILY_EMAIL = `family@${EMAIL_DOMAIN}`;
 const famPw = code => `sn#fam#${String(code).trim()}`;
 const LS = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }, del: k => { try { localStorage.removeItem(k); } catch (e) {} } };
-const contentGrade = g => (Number(g) <= 3 ? "3" : Number(g) <= 4 ? "4" : "6");
+// 학년별 내용 고르기: 그 학년 내용이 있으면 그것, 없으면 가장 가까운 아래 학년 (초1·2 → 초3)
+const contentGrade = (g, have) => {
+  const n = Math.max(3, Math.min(6, Number(g) || 3));
+  const ks = have ? Object.keys(have).map(Number) : [3, 4, 5, 6];
+  for (let x = n; x >= 3; x--) if (ks.includes(x)) return String(x);
+  return String(Math.min(...ks));
+};
 const READ_TYPE = { main: "중심 내용", detail: "세부 내용", vocab: "낱말 뜻", infer: "추론" };
 const PASS_RATE = 0.9;
 const BACKFILL_DAYS = 2;   // 앱을 안 연 날도 이틀 전까지는 밀린 과제로 만들어 줌
@@ -266,7 +272,7 @@ async function ensureTasks(kid, st) {
   for (let i = BACKFILL_DAYS; i >= 0; i--) { const d = addDays(today(), -i); if (d >= start && !rest.includes(wkOf(d))) days.push(d); }
   if (!days.length) return;
   const have = new Set(S.tasks.map(t => t.day + "|" + t.subject));
-  const g = contentGrade(kid.grade);
+  const g = contentGrade(kid.grade, window.SN_READING || {});
   const lastOf = async subj => {
     const r = await q(db.from("tasks").select("day,spec").eq("kid_id", kid.id).eq("subject", subj).order("day", { ascending: false }).limit(1), "지난 과제");
     return r && r[0] ? r[0].spec || {} : null;
@@ -840,12 +846,12 @@ function pSet() {
       <input id="sPer" type="number" min="1" max="50" value="${st.en_per_day || 10}" class="w-28 border rounded-xl px-3 py-2.5">
       <p class="text-xs text-slate-500 mt-1">다음 날은 이어서 나가요. 단어장을 바꾸면 1번부터 시작해요.</p></div>
     <div><p class="font-black text-base mb-2">🔢 수학 연산</p>
-      ${[3, 4, 6].map(g => `<p class="text-xs font-bold text-slate-500 mt-2 mb-1">초${g} 수준 ${String(k.grade) === String(g) || contentGrade(k.grade) === String(g) ? "· 이 아이 학년" : ""}</p>
+      ${[3, 4, 5, 6].map(g => `<p class="text-xs font-bold text-slate-500 mt-2 mb-1">초${g} 수준 ${String(k.grade) === String(g) || contentGrade(k.grade) === String(g) ? "· 이 아이 학년" : ""}</p>
         <div class="grid gap-1">${(byG[g] || []).map(([kk, v]) => `<label class="flex items-center gap-2"><input type="checkbox" class="sKind w-5 h-5" value="${kk}" ${kinds.includes(kk) ? "checked" : ""}>${esc(v.label)}</label>`).join("")}</div>`).join("")}
       <label class="block text-slate-600 mb-1 mt-3">하루 문제 수</label>
       <input id="sCnt" type="number" min="5" max="60" value="${st.math_count || 20}" class="w-28 border rounded-xl px-3 py-2.5"></div>
     <div><p class="font-black text-base mb-2">📖 국어 독해</p>
-      <label class="flex items-center gap-2"><input id="sRead" type="checkbox" class="w-5 h-5" ${st.read_on !== false ? "checked" : ""}>하루 지문 1편 (초${contentGrade(k.grade)} 수준 ${((window.SN_READING || {})[contentGrade(k.grade)] || []).length}편을 차례로)</label></div>
+      <label class="flex items-center gap-2"><input id="sRead" type="checkbox" class="w-5 h-5" ${st.read_on !== false ? "checked" : ""}>하루 지문 1편 (초${contentGrade(k.grade, window.SN_READING || {})} 수준 ${((window.SN_READING || {})[contentGrade(k.grade, window.SN_READING || {})] || []).length}편을 차례로)</label></div>
     <div><p class="font-black text-base mb-2">😴 쉬는 요일</p>
       <div class="flex gap-1.5">${"월화수목금토일".split("").map(w => `<label class="flex flex-col items-center"><input type="checkbox" class="sRest w-5 h-5" value="${w}" ${rest.includes(w) ? "checked" : ""}><span>${w}</span></label>`).join("")}</div></div>
     <button onclick="saveSettings(${k.id})" class="w-full bg-indigo-600 text-white font-black rounded-xl py-3">💾 저장</button>
@@ -1015,8 +1021,8 @@ async function addKid() {
   try {
     await q(db.from("kids").insert({ name, grade, sort: S.kids.length }), "아이 등록");
     const kid = (await q(db.from("kids").select("*").eq("name", name), "아이"))[0];
-    const g = contentGrade(grade);
-    await q(db.from("kid_settings").upsert({ kid_id: kid.id, en_book: (window.SN_WORDS || {})[g] ? "builtin:" + g : "", en_per_day: 10, math_kinds: SN_MATH.DEFAULT_KINDS[g] || [], math_count: 20, read_on: true, rest_days: "" }, { onConflict: "kid_id" }), "기본 설정");
+    const gw = contentGrade(grade, window.SN_WORDS || {}), gm = contentGrade(grade, SN_MATH.DEFAULT_KINDS);
+    await q(db.from("kid_settings").upsert({ kid_id: kid.id, en_book: (window.SN_WORDS || {})[gw] ? "builtin:" + gw : "", en_per_day: 10, math_kinds: SN_MATH.DEFAULT_KINDS[gm] || [], math_count: 20, read_on: true, rest_days: "" }, { onConflict: "kid_id" }), "기본 설정");
     toast(`👧 ${name} 등록 완료!`); await openParent();
   } catch (e) { fail(e); }
 }

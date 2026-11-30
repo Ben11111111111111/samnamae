@@ -97,6 +97,11 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   ok(ywSet.en_book === "builtin:6" && ywSet.math_kinds.includes("fracdiv") && ywSet.read_on, "하나(초6) 기본: 초6 단어 + 초6 연산 + 독해");
   const mg = state.db.kids.find(k => k.name === "김세찬");
   ok(state.db.kid_settings.find(s => s.kid_id === mg.id).math_kinds.includes("times"), "세찬(초3) 기본: 곱셈구구 포함");
+  // 초5 아이: 초5 단어·초5 연산·초5 지문
+  await page.fill("#nName", "김다섯"); await page.selectOption("#nGrade", "5"); await click("text=등록하기"); await page.waitForTimeout(400);
+  await save();
+  const k5 = state.db.kids.find(k => k.name === "김다섯"), s5 = state.db.kid_settings.find(s => s.kid_id === k5.id);
+  ok(s5.en_book === "builtin:5" && s5.math_kinds.includes("gcd") && s5.math_kinds.includes("fracaddd"), "초5 아이 기본: 초5 단어 + 초5 연산 (" + s5.en_book + ")");
 
   // 사진 바꾸기 (사진첩에서 고른 것처럼)
   await click("text=👧 아이 관리");

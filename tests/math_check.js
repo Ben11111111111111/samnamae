@@ -45,8 +45,28 @@ for (const [k, def] of Object.entries(M.KINDS)) {
     } else if (k === "percent") {
       let m;
       if ((m = p.q.match(/^(\d+)의 (\d+)%/))) ok(Number(m[1]) * Number(m[2]) / 100 === p.ans && Number.isInteger(p.ans), tag);
-      else if ((m = p.q.match(/^비율 ([\d.]+)를/))) ok(Math.round(Number(m[1]) * 100) === p.ans, tag);
+      else if ((m = p.q.match(/^비율 ([\d.]+) →/))) ok(Math.round(Number(m[1]) * 100) === p.ans, tag);
       else if ((m = p.q.match(/^비 (\d+) : (\d+)/))) ok(Number(m[1]) * 100 / Number(m[2]) === p.ans && Number.isInteger(p.ans), tag);
+      else ok(false, tag);
+    } else if (k === "gcd" || k === "lcm") {
+      const [a, b] = p.q.match(/\d+/g).map(Number), G = g(a, b);
+      ok((k === "gcd" ? G : a * b / G) === p.ans && a !== b, tag);
+      if (k === "gcd") ok(p.ans > 1, "최대공약수 1 " + tag); else ok(p.ans !== Math.max(a, b), "최소공배수가 큰 수 그대로 " + tag);
+    } else if (k === "reduce") {
+      const [n, d] = p.q.match(/\d+/g).map(Number);
+      ok(n * p.ans.d === p.ans.n * d && g(p.ans.n, p.ans.d) === 1 && n !== p.ans.n, tag);
+      ok(!M.check(p, { n, d }) && !M.check(p, { n: p.ans.n * 2, d: p.ans.d * 2 }), "약분 안 한 답은 오답 " + tag);
+    } else if (k === "round") {
+      const m = p.q.match(/^([\d,]+) → (올림|버림|반올림)하여 (십|백|천)의 자리/);
+      const n = Number(m[1].replace(/,/g, "")), u = { 십: 10, 백: 100, 천: 1000 }[m[3]];
+      ok((m[2] === "올림" ? Math.ceil(n / u) * u : m[2] === "버림" ? Math.floor(n / u) * u : Math.round(n / u) * u) === p.ans, tag);
+    } else if (k === "average") {
+      const xs = p.q.match(/\d+/g).map(Number);
+      ok(xs.reduce((a, b) => a + b, 0) / xs.length === p.ans && xs.length >= 3, tag);
+    } else if (k === "proportion") {
+      let m;
+      if ((m = p.q.match(/^비례식 (\d+) : (\d+) = (\d+) : □/))) ok(Number(m[1]) * p.ans === Number(m[2]) * Number(m[3]), tag);
+      else if ((m = p.q.match(/^(\d+) → (\d+) : (\d+)로 비례배분/))) ok(Number(m[1]) * Number(m[2]) / (Number(m[2]) + Number(m[3])) === p.ans && Number.isInteger(p.ans), tag);
       else ok(false, tag);
     } else if (p.fmt === "divr") {
       const [a, b] = p.q.split(" ÷ ").map(Number);
@@ -81,9 +101,9 @@ for (const [k, def] of Object.entries(M.KINDS)) {
   }
 }
 // 학년 기본 묶음
-for (const g2 of [3, 4, 6]) {
+for (const g2 of [3, 4, 5, 6]) {
   const set = M.makeSet(M.DEFAULT_KINDS[g2], 20);
-  ok(set.length === 20 && set.every(p => M.KINDS[p.kind].grade === g2), `초${g2} 기본 20문제`);
+  ok(set.length === 20 && M.DEFAULT_KINDS[g2].every(k => M.KINDS[k] && M.KINDS[k].grade <= g2 && M.KINDS[k].grade >= g2 - 1), `초${g2} 기본 20문제 (그 학년 + 바로 아래 학년 복습만)`);
   ok(new Set(set.map(p => p.kind)).size === M.DEFAULT_KINDS[g2].length, `초${g2} 모든 종류 섞임`);
 }
 console.log(Object.keys(M.KINDS).length + "종류 × 1000문제 검사 · 실패: " + fails);

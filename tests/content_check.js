@@ -8,7 +8,7 @@ const counts = [];
 if (fs.existsSync(path.join(ROOT, "content/words.js"))) {
   require(path.join(ROOT, "content/words.js"));
   const W = window.SN_WORDS || {};
-  ok(["3", "4", "6"].every(g => Array.isArray(W[g]) && W[g].length >= 100), "학년 3·4·6 단어 목록");
+  ok(["3", "4", "5", "6"].every(g => Array.isArray(W[g]) && W[g].length >= 100), "학년 3·4·5·6 단어 목록");
   const seen = new Map();
   for (const g of Object.keys(W)) {
     W[g].forEach((w, i) => {
@@ -23,7 +23,7 @@ if (fs.existsSync(path.join(ROOT, "content/reading.js"))) {
   require(path.join(ROOT, "content/reading.js"));
   const R = window.SN_READING || {};
   const ids = new Set();
-  for (const g of ["3", "4", "6"]) {
+  for (const g of ["3", "4", "5", "6"]) {
     ok(Array.isArray(R[g]) && R[g].length >= 1, `지문 초${g}`);
     (R[g] || []).forEach(p => {
       ok(!ids.has(p.id), "지문 id 중복 " + p.id); ids.add(p.id);
