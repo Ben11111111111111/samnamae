@@ -30,12 +30,13 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
     const u = route.request().url();
     if (u.startsWith("https://cdn.tailwindcss.com")) return route.fulfill({ contentType: "application/javascript", body: TW });
     if (u.includes("supabase-js")) return route.fulfill({ contentType: "application/javascript", body: FAKE });
-    // 원어민 발음 사전: 첫 단어만 녹음이 있는 것처럼, 나머지는 없음(404)
-    if (u.startsWith("https://api.dictionaryapi.dev/api/v2/entries/en/")) {
-      const w = decodeURIComponent(u.split("/").pop());
-      dictCalls.push(w);
-      if (dictCalls.length === 1) return route.fulfill({ contentType: "application/json", body: JSON.stringify([{ phonetics: [{ audio: `https://api.dictionaryapi.dev/media/pronunciations/en/${w}-uk.mp3` }, { audio: `https://api.dictionaryapi.dev/media/pronunciations/en/${w}-us.mp3` }] }]) });
-      return route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
+    // 위키미디어 발음 찾기 (아빠가 올린 단어용): apple 만 녹음이 있는 것처럼
+    if (u.startsWith("https://commons.wikimedia.org/w/api.php")) {
+      const titles = new URL(u).searchParams.get("titles").split("|");
+      dictCalls.push(...titles);
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ query: { pages: titles.map(t => /aardvark/i.test(t)
+        ? { title: t, videoinfo: [{ derivatives: [{ type: "audio/mpeg", src: "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/ab/En-us-aardvark.ogg/En-us-aardvark.ogg.mp3" }] }] }
+        : { title: t, missing: true }) } }) });
     }
     if (u.startsWith("http://sn.test/")) {
       const f = decodeURIComponent(u.slice("http://sn.test/".length).split("?")[0]) || "index.html";
@@ -136,12 +137,14 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   // ===== 4) 영어: 카드 → 시험 (모두 정답)
   await page.click("#todayList button:nth-child(1)"); await page.waitForTimeout(300);
   ok(/영어 단어 외우기/.test(await text()) && /1 \/ 10/.test(await text()), "영어 카드 화면");
-  ok(dictCalls.length === 10, "오늘 단어 10개 발음을 미리 찾음 (" + dictCalls.length + ")");
-  const aud = await page.evaluate(() => { const w = E.list[0].en.toLowerCase(); return { url: AUD_CACHE[w], none: AUD_CACHE[E.list[1].en.toLowerCase()] }; });
-  ok(/-us\.mp3$/.test(aud.url || "") && aud.none === "", "녹음은 미국 발음 먼저 고르고, 없는 단어는 폰 음성으로");
-  await click("text=🔊 듣기");
-  ok(/-us\.mp3$/.test(await page.evaluate(() => AUD.src)), "🔊 누르면 원어민 녹음 재생");
-  ok(/원어민 녹음/.test(await text()), "카드에 '원어민 녹음' 표시");
+  const au = await page.evaluate(() => ({ w: E.list[0].en, url: audioUrlOf(E.list[0].en), n: E.list.filter(x => audioUrlOf(x.en)).length }));
+  ok(dictCalls.length === 0, "기본 단어는 발음을 인터넷으로 따로 찾지 않음 (미리 넣어 둔 주소)");
+  ok(au.n >= 7, `오늘 단어 10개 중 원어민 녹음 ${au.n}개`);
+  if (au.url) {
+    await click("text=🔊 듣기");
+    ok(/upload\.wikimedia\.org\/wikipedia\/commons\/transcoded\/.+\.mp3$/.test(await page.evaluate(() => AUD.src)), "🔊 누르면 원어민 녹음(mp3) 재생: " + au.w);
+    ok(/원어민 녹음/.test(await text()), "카드에 '원어민 녹음' 표시");
+  }
   await page.click("#enCard"); await page.waitForTimeout(500);
   await shot("03_en_card");
   for (let i = 0; i < 9; i++) await click("text=다음 ▶");
@@ -300,6 +303,8 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   const wb = (state.db.wordbooks || []).find(b => b.name === "겨울방학 단어");
   const ws = (state.db.words || []).filter(w => wb && w.book_id === wb.id);
   ok(wb && ws.length === 2 && ws[1].en === "bridge" && ws[1].ko === "다리, 교량", "CSV 단어장 올리기 (영어단어·뜻 칸 찾기, 따옴표 처리)");
+  const lk = await page.evaluate(async () => { await lookupCommons(["aardvark", "zebrafish"]); return [audioUrlOf("aardvark"), audioUrlOf("zebrafish")]; });
+  ok(/En-us-aardvark\.ogg\.mp3$/.test(lk[0] || "") && lk[1] === "", "올린 단어장 단어: 위키미디어에서 녹음 찾기 (없으면 폰 음성)");
 
   // ===== 12) 가족 비밀번호 바꾸기 → 새 비밀번호로만 등록됨
   await click("text=👧 아이 관리");

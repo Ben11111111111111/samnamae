@@ -52,6 +52,7 @@
 ## 파일
 - `index.html` 앱 화면 (아이 + 아빠)
 - `content/math.js` 학년별 연산 문제 만들기·채점 · `content/words.js` 학년별 기본 영단어 · `content/reading.js` 독해 지문 30편 (모두 새로 쓴 글)
+- `content/audio.js` 기본 단어 원어민(미국) 발음 녹음 주소 — [Wikimedia Commons](https://commons.wikimedia.org/) 위키낱말사전 녹음(자유 이용 허락). 다시 만들기: `python tools/build_audio.py`. 녹음 없는 단어는 폰 음성으로 읽어요.
 - `sql/setup.sql` Supabase 표·보안 규칙·사진 저장소
 - `manifest.webmanifest`, `sw.js`, `icons/` 홈 화면 앱 설치용
 - `tests/` 자동 테스트: `python tests/run.py` (수학 19종류 × 1000문제 검사, 단어·지문 검사, 휴대폰 화면 전체 흐름)

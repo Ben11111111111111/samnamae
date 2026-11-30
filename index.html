@@ -12,12 +12,24 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="우리집 공부방">
+  <script>
+  // 카톡·네이버·인스타 같은 앱 안에서 링크를 열면 소리·설치가 잘 안 돼요 → 크롬(갤럭시)·사파리(아이폰)로 자동으로 다시 열기
+  (function () {
+    var ua = navigator.userAgent || "", url = location.href, target = "";
+    if (/KAKAOTALK/i.test(ua)) target = "kakaotalk://web/openExternal?url=" + encodeURIComponent(url);   // 카톡: 기본 브라우저로
+    else if (/Android/i.test(ua) && /NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp|; wv\)/i.test(ua))
+      target = "intent://" + url.replace(/^https?:\/\//, "") + "#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=" + encodeURIComponent(url) + ";end";
+    else if (/iPhone|iPad|iPod/i.test(ua) && /NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp/i.test(ua)) window.SN_INAPP_IOS = true;
+    if (target) window.SN_EXT = target;   // 안내 화면을 그린 뒤 바로 다시 열기 (boot)
+  })();
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
   <script src="config.js"></script>
   <script src="content/math.js"></script>
   <script src="content/words.js"></script>
   <script src="content/reading.js"></script>
+  <script src="content/audio.js"></script>
   <style>
     html, body { -webkit-tap-highlight-color: transparent; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; background: #f1f5f9; }
@@ -88,7 +100,29 @@ function fail(e) { console.error(e); toast("⚠️ " + (e && e.message ? e.messa
 // =====================================================================
 // 시작 · 로그인
 // =====================================================================
+function renderOpenExternal() {
+  const ios = !!window.SN_INAPP_IOS;
+  view(`<div class="p-6 pt-16 text-center">
+    <div class="text-6xl mb-4">🌐</div>
+    <h1 class="text-2xl font-black mb-2">${ios ? "사파리로 열어 주세요" : "크롬·사파리로 여는 중이에요"}</h1>
+    <p class="text-slate-600 text-sm leading-relaxed mb-6">${ios
+      ? "이 앱 안에서는 소리·설치가 잘 안 돼요.<br>오른쪽 아래(또는 위) <b>···</b> 버튼 → <b>Safari로 열기</b>를 눌러 주세요."
+      : "새 창이 안 열리면 아래 버튼을 눌러 주세요."}</p>
+    ${ios ? "" : `<button onclick="location.href=window.SN_EXT" class="w-full bg-indigo-600 text-white font-black text-lg rounded-xl py-3.5 mb-3">크롬·사파리로 열기</button>`}
+    <button onclick="copyLink()" class="w-full bg-slate-200 font-bold rounded-xl py-3">🔗 주소 복사하기</button>
+    <p class="text-xs text-slate-400 mt-3 break-all">${esc(location.href)}</p>
+  </div>`);
+}
+async function copyLink() {
+  try { await navigator.clipboard.writeText(location.href); toast("주소를 복사했어요. 크롬이나 사파리에 붙여 넣어 주세요."); }
+  catch (e) { prompt("이 주소를 복사해 주세요", location.href); }
+}
 async function boot() {
+  if (window.SN_EXT || window.SN_INAPP_IOS) {
+    renderOpenExternal();
+    if (window.SN_EXT && !window.SN_NO_REDIRECT) setTimeout(() => { try { location.href = window.SN_EXT; } catch (e) {} }, 150);
+    return;
+  }
   const C = window.SN_CONFIG || {};
   if (!C.url || !C.key || !window.supabase) return renderNeedConfig();
   db = window.supabase.createClient(C.url, C.key);
@@ -448,33 +482,52 @@ async function startEn(t) {
   E = { t, all, list, i: 0, phase: "cards", t0: Date.now(), tries: 0, seen: new Set([0]) };
   renderEn();
 }
-// 🔊 발음: 원어민 녹음 파일(무료 영어사전 dictionaryapi.dev, 미국 발음 먼저)을 먼저 쓰고, 없으면 폰에 든 음성으로 읽기
+// 🔊 발음: 미국인 원어민 녹음(Wikimedia Commons, 위키낱말사전 녹음)을 먼저 쓰고, 없으면 폰에 든 음성으로 읽기
+//  · 기본 단어는 content/audio.js 에 녹음 주소를 미리 넣어 둠 (인터넷으로 따로 찾지 않음)
+//  · 아빠가 올린 단어장은 처음 볼 때 위키미디어에서 찾아 이 폰에 기억
 const AUD = new Audio(); AUD.preload = "auto";
-const AUD_CACHE = (() => { try { return JSON.parse(localStorage.getItem("sn_aud") || "{}"); } catch (e) { return {}; } })();
+const AUD_CACHE = (() => { try { return JSON.parse(localStorage.getItem("sn_aud2") || "{}"); } catch (e) { return {}; } })();
 const audKey = w => String(w || "").trim().toLowerCase();
-function saveAudCache() { try { localStorage.setItem("sn_aud", JSON.stringify(AUD_CACHE)); } catch (e) {} }
-async function fetchAudioUrl(word) {
-  const k = audKey(word);
-  if (!k || k in AUD_CACHE) return AUD_CACHE[k] || "";
+function saveAudCache() { try { localStorage.setItem("sn_aud2", JSON.stringify(AUD_CACHE)); } catch (e) {} }
+let _builtinWords = null;   // 기본 단어는 녹음 유무를 미리 확인해 둠 → 없는 단어는 다시 찾지 않음
+function audioUrlOf(word) {
+  const k = audKey(word), base = window.SN_AUDIO_BASE || "https://upload.wikimedia.org/wikipedia/commons/transcoded/";
+  const p = (window.SN_AUDIO || {})[k];
+  if (p) return base + p + ".mp3";
+  if (!_builtinWords) _builtinWords = new Set(Object.values(window.SN_WORDS || {}).flat().map(w => audKey(w.en)));
+  if (window.SN_AUDIO && _builtinWords.has(k)) return "";
+  const c = AUD_CACHE[k];
+  return c === undefined ? undefined : c;
+}
+// 기본 단어에 없는 단어 녹음 찾기 (한 번에 최대 25개)
+async function lookupCommons(words) {
+  const need = [...new Set(words.map(audKey))].filter(k => k && audioUrlOf(k) === undefined && !/\s/.test(k)).slice(0, 25);
+  if (!need.length) return;
   try {
-    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 4000);
-    const r = await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/" + encodeURIComponent(k), { signal: ctl.signal });
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 5000);
+    const qs = new URLSearchParams({ action: "query", titles: need.map(k => "File:En-us-" + k + ".ogg").join("|"), prop: "videoinfo",
+      viprop: "derivatives", format: "json", formatversion: "2", origin: "*" });
+    const r = await fetch("https://commons.wikimedia.org/w/api.php?" + qs, { signal: ctl.signal });
     clearTimeout(tm);
-    if (r.status === 404) { AUD_CACHE[k] = ""; saveAudCache(); return ""; }
-    if (!r.ok) return "";   // 잠깐 안 되는 것은 기억하지 않음
-    const d = await r.json();
-    const list = (Array.isArray(d) ? d : []).flatMap(x => (x.phonetics || []).map(p => p.audio)).filter(Boolean);
-    const ogg = !!AUD.canPlayType("audio/ogg");
-    const url = list.find(a => /-us\.mp3$/.test(a)) || list.find(a => /\.mp3$/.test(a)) || (ogg ? list[0] : "") || "";
-    AUD_CACHE[k] = url; saveAudCache();
-    return url;
-  } catch (e) { return ""; }
+    if (!r.ok) return;
+    const d = await r.json(), pages = (d.query && d.query.pages) || [];
+    const norm = {}; ((d.query && d.query.normalized) || []).forEach(n => { norm[n.to] = n.from; });
+    const got = {};
+    pages.forEach(pg => {
+      const t = norm[pg.title] || pg.title, k = audKey(String(t).replace(/^File:En-us-/i, "").replace(/\.ogg$/i, ""));
+      const mp3 = ((pg.videoinfo || [])[0] || {}).derivatives || [];
+      const m = mp3.find(x => x.type === "audio/mpeg");
+      got[k] = !pg.missing && m ? m.src : "";
+    });
+    need.forEach(k => { if (k in got && (got[k] || pages.length)) AUD_CACHE[k] = got[k] || ""; });
+    saveAudCache();
+  } catch (e) {}
 }
-// 카드를 열 때 오늘 단어 소리를 미리 찾아 둠 (누르자마자 바로 나오게)
 function prefetchAudio(words, waitMs = 2500) {
-  const all = Promise.all(words.map(fetchAudioUrl));
-  return Promise.race([all, new Promise(r => setTimeout(r, waitMs))]);
+  return Promise.race([lookupCommons(words), new Promise(r => setTimeout(r, waitMs))]);
 }
+// 카드가 바뀔 때 녹음을 미리 받아 둠 (누르자마자 나오게)
+function preloadAudio(word) { const u = audioUrlOf(word); if (u && AUD.src !== u) { try { AUD.src = u; AUD.load(); } catch (e) {} } }
 let _ttsVoice = null;
 function pickVoice() {
   if (!("speechSynthesis" in window)) return null;
@@ -490,21 +543,36 @@ function ttsSpeak(word) {
     if (speechSynthesis.paused) speechSynthesis.resume();
     const u = new SpeechSynthesisUtterance(word); u.lang = "en-US"; u.rate = 0.85;
     if (_ttsVoice) u.voice = _ttsVoice;
-    setTimeout(() => speechSynthesis.speak(u), 60);   // 멈춘 바로 뒤에 말하면 안 나오는 폰이 있어 잠깐 쉬고
+    // 아이폰은 누른 그 순간에 바로 말해야 소리가 나요. 말하던 중일 때만 잠깐 쉬고 다시
+    if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); setTimeout(() => speechSynthesis.speak(u), 80); }
+    else speechSynthesis.speak(u);
   } catch (e) {}
 }
+// 폰은 아이가 처음 화면을 누른 순간에만 소리를 허락해요 → 그때 소리 길을 한 번 열어 두면 그다음부터 자동으로 읽어 줄 수 있음
+const SILENT_MP3 = "data:audio/mpeg;base64,SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYzLjEuMTAyAAAAAAAAAAAAAAD/83DAAAAAAAAAAAAASW5mbwAAAA8AAAAIAAAD+gBHR0dHR0dHR0dHR0diYmJiYmJiYmJiYmJ8fHx8fHx8fHx8fHx8lpaWlpaWlpaWlpaWsbGxsbGxsbGxsbGxscvLy8vLy8vLy8vLy+Xl5eXl5eXl5eXl5eX///////////////8AAAAATGF2YzYzLjEuAAAAAAAAAAAAAAAAJALUAAAAAAAAA/rLK3e9AAAAAAAAAAAAAAAAAP/zQMQAAAADSAAAAABMQU1FMy4xMDBVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NCxFsAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NAxKQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80LEowAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80DEpAAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQsSjAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQMSkAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NCxKMAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV";
+let _audioUnlocked = false;
+function unlockAudio() {
+  if (_audioUnlocked) return;
+  _audioUnlocked = true;
+  try { AUD.src = SILENT_MP3; const p = AUD.play(); if (p && p.catch) p.catch(() => { _audioUnlocked = false; }); } catch (e) {}
+  try { if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}
+}
+document.addEventListener("pointerdown", unlockAudio, { capture: true });
+document.addEventListener("touchend", unlockAudio, { capture: true });
 function speak(word) {
-  const url = AUD_CACHE[audKey(word)];
-  try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {}
+  const url = audioUrlOf(word);
+  try { if (window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel(); } catch (e) {}
   if (url) {
     try {
-      AUD.pause(); AUD.src = url; AUD.currentTime = 0;
+      AUD.pause();
+      if (AUD.src !== url) AUD.src = url;
+      try { AUD.currentTime = 0; } catch (e) {}
       const p = AUD.play();
-      if (p && p.catch) p.catch(() => ttsSpeak(word));
+      if (p && p.catch) p.catch(err => { if (!err || err.name !== "AbortError") ttsSpeak(word); });
       return;
     } catch (e) {}
   }
-  if (url === undefined) fetchAudioUrl(word);   // 다음번엔 녹음으로
+  if (url === undefined) lookupCommons([word]);   // 다음번엔 녹음으로
   ttsSpeak(word);
 }
 function renderEn() {
@@ -525,7 +593,7 @@ function renderEn() {
           <button onclick="speak(E.list[E.i].en)" class="flex-1 bg-white rounded-xl py-3 font-black shadow-sm">🔊 듣기</button>
           <button onclick="enMove(1)" class="flex-1 bg-white rounded-xl py-3 font-black shadow-sm ${E.i < E.list.length - 1 ? "" : "opacity-40"}">다음 ▶</button>
         </div>
-        <p class="text-center text-[11px] text-slate-400 -mt-2 mb-3">${AUD_CACHE[audKey(w.en)] ? "🎙️ 원어민 녹음" : "🤖 폰 음성"} · 소리가 안 나면 폰 소리 크기와 무음 모드를 확인해요</p>
+        <p class="text-center text-[11px] text-slate-400 -mt-2 mb-3">${audioUrlOf(w.en) ? "🎙️ 원어민 녹음" : "🤖 폰 음성"} · 소리가 안 나면 폰 소리 크기와 무음 모드를 확인해요</p>
         <button onclick="enStartTest()" class="w-full ${E.seen.size >= E.list.length ? "bg-indigo-600 text-white" : "bg-indigo-100 text-indigo-700"} font-black text-lg rounded-2xl py-4">✏️ 단어 시험 보기 ${E.seen.size >= E.list.length ? "" : `(${E.seen.size}/${E.list.length}개 봤어요)`}</button>
         <p class="text-center text-xs text-slate-500 mt-2">${Math.round(PASS_RATE * 100)}% 이상 맞히면 통과!</p>
         <details class="mt-5 bg-white rounded-2xl p-4 shadow-sm"><summary class="font-bold text-sm cursor-pointer">📋 오늘 단어 한눈에 보기</summary>
