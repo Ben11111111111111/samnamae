@@ -75,7 +75,7 @@ let G = null;
 function stopGame() { if (G && G.timer) clearInterval(G.timer); if (G && G.to) clearTimeout(G.to); G = null; }
 
 async function openPlayground() {
-  stopGame(); studyStop();
+  S.mode = "play"; stopGame(); studyStop();
   const best = g => Math.max(0, ...S.gameScores.filter(x => x.game === g).map(x => x.score));
   const played = g => S.gameScores.filter(x => x.game === g && x.day === today()).length;
   const rw = gameRewardsToday();
@@ -128,7 +128,7 @@ function gameTimer(ms, onEnd) {
 }
 const setScore = () => { const e = document.getElementById("gScore"); if (e) e.textContent = G.score; };
 async function startGame(k) {
-  stopGame(); studyStart(true);
+  S.mode = "game"; stopGame(); studyStart(true);
   try {
     if (k === "pop" || k === "match" || k === "spell") {
       const ws = await gameWords();
@@ -312,7 +312,7 @@ function spellHint() {
 // 게임 끝: 점수 저장 + 성공이면 보상
 async function endGame() {
   if (!G) return;
-  const g = G; stopGame(); studyStop();
+  const g = G; S.mode = "result"; stopGame(); studyStop();
   const k = g.game;
   const cleared = k === "pop" || k === "rocket" ? g.right >= 8 : !!g.cleared;
   const prevBest = Math.max(0, ...S.gameScores.filter(x => x.game === k).map(x => x.score));

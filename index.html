@@ -92,6 +92,28 @@ function toast(msg, ms = 2200) {
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), ms);
 }
 function view(html) { $("app").innerHTML = html; window.scrollTo(0, 0); }
+
+// 📱 휴대폰 뒤로가기: 앱이 꺼지지 않고 이전 화면으로 (처음 화면에서는 두 번 누르면 닫힘)
+// S.mode = 지금 화면 (login·picker·home·task·play·game·result·parent)
+const NAV = { armed: false, t: 0 };
+function navArm() { if (NAV.armed) return; try { history.pushState({ sn: 1 }, ""); NAV.armed = true; } catch (e) {} }
+function navBack() {
+  switch (S.mode) {
+    case "task": backHome().catch(fail); return true;
+    case "game": quitGame(); return true;
+    case "result": openPlayground().catch(fail); return true;
+    case "play": leavePlayground().catch(fail); return true;
+    case "parent": if (S.ptab !== "today") { S.ptab = "today"; renderParent(); return true; } return false;
+  }
+  return false;
+}
+window.addEventListener("popstate", () => {
+  NAV.armed = false; clearTimeout(NAV.t);
+  if (navBack()) return navArm();
+  toast("뒤로 버튼을 한 번 더 누르면 앱이 닫혀요", 2000);
+  NAV.t = setTimeout(navArm, 2000);
+});
+document.addEventListener("pointerdown", () => { clearTimeout(NAV.t); navArm(); }, true);
 async function q(p, what) {
   const r = await p;
   if (r && r.error) { console.error(what, r.error); throw new Error((what ? what + ": " : "") + (r.error.message || r.error)); }
@@ -144,6 +166,7 @@ function renderNeedConfig() {
 }
 
 function renderLogin(tab = "kid", msg = "") {
+  S.mode = "login";
   const kidForm = `
     <p class="text-sm text-slate-600 mb-3 leading-relaxed">이 폰을 처음 쓸 때 <b>한 번만</b> 아빠가 가족 비밀번호를 넣어 주세요.<br>다음부터는 이름만 누르면 들어가요.</p>
     <label class="block text-sm font-bold text-slate-600 mb-1">가족 비밀번호</label>
@@ -218,6 +241,7 @@ async function afterLogin() {
 
 // 이름(사진) 눌러 들어가기
 async function renderPicker() {
+  S.mode = "picker";
   LS.del("sn_kid");
   const urls = await Promise.all(S.kids.map(photoUrl));
   view(`<div class="p-5 pt-12 safe-b">
@@ -364,6 +388,7 @@ function streakOf(tasks) {
 }
 
 async function renderKidHome() {
+  S.mode = "home";
   const kid = S.kid, t0 = today();
   const url = await photoUrl(kid);
   const todays = SUBJ_ORDER.map(s => S.tasks.find(t => t.day === t0 && t.subject === s)).filter(Boolean);
@@ -437,6 +462,7 @@ async function doInstall() { if (!deferredInstall) return; deferredInstall.promp
 function startTask(id) {
   const t = S.tasks.find(x => x.id === id);
   if (!t) return;
+  S.mode = "task";
   studyStart(false);
   if (t.subject === "en") return startEn(t).catch(fail);
   if (t.subject === "math") return startMath(t);
@@ -831,6 +857,7 @@ function kidPicker() {
     ${avatar(k, S.photoUrls[k.photo] || "", "w-8 h-8", "text-sm")}${esc(k.name)}</button>`).join("")}</div>`;
 }
 function renderParent() {
+  S.mode = "parent";
   const tabs = PTABS.map(([k, l]) => `<button onclick="S.ptab='${k}';renderParent()" class="shrink-0 px-3 py-2 rounded-xl text-sm font-bold ${S.ptab === k ? "bg-slate-900 text-white" : "bg-white text-slate-600"}">${l}</button>`).join("");
   let body = "";
   if (!S.kids.length && S.ptab !== "kids" && S.ptab !== "words" && S.ptab !== "gift") body = `<div class="bg-white rounded-2xl p-6 text-center"><p class="font-bold mb-3">먼저 아이를 등록해 주세요.</p><button onclick="S.ptab='kids';renderParent()" class="bg-indigo-600 text-white font-bold rounded-xl px-5 py-2.5">👧 아이 관리로 가기</button></div>`;
