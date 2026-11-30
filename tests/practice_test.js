@@ -62,14 +62,32 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   ok(await page.$("#moreBtn") !== null && /더 풀기 · 오답노트/.test(await text()), "홈: 💪 더 풀기 · 오답노트 버튼");
   await shot("30_home_more");
 
+  // 🧩 철자 문제 풀기: 글자 블록을 실제로 눌러서 (wrong 이면 틀린 글자 n번 먼저)
+  const solveSpell = async (ref, tap, wrong = 0) => {
+    for (let m = 0; m < wrong; m++) await page.evaluate(([r, f]) => { const Q = (0, eval)(r), need = Q.w.en.toLowerCase()[Q.pos], k = Q.tiles.findIndex(x => !x.used && x.ch !== need); if (k >= 0) window[f](k); }, [ref, tap]);
+    for (let s = 0; s < 20; s++) {
+      const k = await page.evaluate(r => { const Q = (0, eval)(r); if (Q.done) return -1; const need = Q.w.en.toLowerCase()[Q.pos]; return Q.tiles.findIndex(x => !x.used && x.ch === need); }, ref);
+      if (k < 0) break; await page.click(`#spTiles button[data-k="${k}"]`);
+    }
+  };
   // ---------- 🔤 영어: 한글 발음 + 보기마다 소리 + 시험 이어 하기 ----------
   await page.click("#todayList button:nth-child(1)"); await W(900);
   const w0 = await page.evaluate(() => ({ en: E.list[0].en, hg: SN_HANGUL[E.list[0].en.toLowerCase()] }));
   ok(w0.hg && (await text()).includes(`[${w0.hg}]`), `단어 카드에 한글 발음 (${w0.en} [${w0.hg}])`);
   await shot("31_card_hangul");
   await page.evaluate(() => { E.seen = new Set(E.list.map((_, i) => i)); enStartTest(); }); await W(300);
+  // 🧩 철자 맞추기 2~3문제 섞임 · 틀린 글자 1번까지는 정답
+  const nSp = await page.evaluate(() => E.qs.filter(q => q.dir === "spell").length);
+  ok(nSp >= 2 && nSp <= 3, `영어 시험 10문제 중 철자 맞추기 ${nSp}문제`);
+  await page.evaluate(() => { const i = E.qs.findIndex(q => q.dir === "spell"); [E.qs[0], E.qs[i]] = [E.qs[i], E.qs[0]]; E.qi = 0; renderEn(); }); await W(300);
+  ok(await page.$$eval("#spTiles button", b => b.length) === await page.evaluate(() => E.qs[0].w.en.length) && /글자를 차례대로/.test(await text()), "철자 문제: 뜻 보고 글자 블록 누르기");
+  await page.evaluate(() => { const Q = E.qs[0], need = Q.w.en.toLowerCase()[0]; enSpellTap(Q.tiles.findIndex(x => x.ch !== need)); }); await W(100);
+  await shot("32a_spell");
+  await solveSpell("E.qs[E.qi]", "enSpellTap"); await W(200);
+  ok(await page.evaluate(() => E.qs[0].done && E.qs[0].ok && E.qs[0].miss === 1) && /정답!/.test(await text()), "철자: 글자 1번 틀려도 끝까지 만들면 정답");
+  await W(1000);
   // 모든 문제를 '영어 고르기'로 바꿔서 보기마다 🔊 확인
-  await page.evaluate(() => { E.qs = E.list.map(w => { const pool = E.all; const others = shuffle(pool.filter(x => x.en !== w.en)).slice(0, 3).map(x => x.en); const choices = shuffle([w.en, ...others]); return { w, dir: "ko2en", prompt: w.ko, choices, ans: choices.indexOf(w.en) }; }); E.qi = 0; renderEn(); }); await W(300);
+  await page.evaluate(() => { E.qs = E.list.map(w => { const pool = E.all; const others = shuffle(pool.filter(x => x.en !== w.en)).slice(0, 3).map(x => x.en); const choices = shuffle([w.en, ...others]); return { w, dir: "ko2en", prompt: w.ko, choices, ans: choices.indexOf(w.en) }; }); E.qi = 0; E.right = 0; E.wrong = []; renderEn(); }); await W(300);
   const nSpk = await page.evaluate(() => [...document.querySelectorAll("#choices button")].filter(b => b.textContent.includes("🔊")).length);
   ok(nSpk === 4, "영어 고르기 문제: 보기 4개마다 🔊 버튼 (" + nSpk + ")");
   await shot("32_test_speakers");
@@ -127,7 +145,11 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   await page.click("#pxEnBtn"); await W(500);
   await shot("35_px_en");
   const dirs = new Set();
-  for (let i = 0; i < 10; i++) { dirs.add(await page.evaluate(() => PX.q.dir)); await page.evaluate(() => pxAnswer(PX.q.ans)); await W(700); }
+  for (let i = 0; i < 10; i++) {
+    const d = await page.evaluate(() => PX.q.dir); dirs.add(d);
+    if (d === "spell") await solveSpell("PX.q", "pxSpellTap"); else await page.evaluate(() => pxAnswer(PX.q.ans));
+    await W(1000);
+  }
   D = await db();
   ok(D.points.some(p => p.reason === "더 풀기 보상 (1)" && p.amount === 1), "영어 10개 맞힘 → +1P");
   ok(D.practice_log.some(r => r.subject === "en" && r.right_n === 10 && r.total_n === 10), "아빠가 볼 수 있게 푼 문제 수 저장 (영어 10/10)");
@@ -152,25 +174,35 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   await page.click("#noteBtn"); await W(600);
   t = await text();
   const nNotes = (await db()).wrong_notes.filter(n => !n.cleared).length;
-  ok(/오답노트 시험 보기/.test(t) && nNotes === 6, "오답노트 화면 (" + nNotes + "개)");
-  await shot("37_notes");
+  ok(/🔒 오답노트 시험/.test(t) && /10개 모이면 시험이 열려요 \(지금 6개\)/.test(t) && nNotes === 6 && !(await page.$("button#noteTestBtn")), "오답 6개: 시험 잠김 (정규 시험 10개만큼 모여야 열림)");
+  await shot("37_notes_locked");
+  await page.evaluate(async () => { const ws = (await getBookWords("builtin:4")).slice(40, 44); ws.forEach(w => noteWrong("en", w)); }); await W(300);
+  await page.evaluate(() => openNotes()); await W(600);
+  ok(await page.$("button#noteTestBtn") !== null && /오답노트 시험 보기 \(10문제\)/.test(await text()), "오답 10개 모이면 시험 열림");
+  await shot("37b_notes_open");
   await page.click("#noteTestBtn"); await W(600);
   const nq = await page.evaluate(() => PX.qs.length);
+  let nNsp = 0;
   for (let i = 0; i < nq; i++) {
     const ty = await page.evaluate(() => PX.q.type);
-    if (ty === "en") { await page.evaluate(() => pxAnswer(PX.q.ans)); await W(700); }
+    if (ty === "spell") { nNsp++; await solveSpell("PX.q", "pxSpellTap"); await W(1000); }
+    else if (ty === "en") { await page.evaluate(() => pxAnswer(PX.q.ans)); await W(700); }
     else { await fillMath(); await page.evaluate(() => pxMathSubmit()); await W(800); }
   }
+  ok(nq === 10 && nNsp >= 2 && nNsp <= 3, `오답노트 시험 10문제 · 철자 맞추기 ${nNsp}문제 섞임`);
   await W(500);
   D = await db();
   t = await text();
   ok(/오답노트 시험 통과/.test(t) && D.wrong_notes.every(n => n.cleared), "오답노트 시험 다 맞힘 → 모두 졸업 🎓");
-  ok(D.points.some(p => p.reason === "오답노트 통과 (2)" && p.amount === 1) && /\+1P 받았어요/.test(t), "오답노트 시험 통과 → +1P");
+  ok(D.points.some(p => p.reason === "오답노트 시험 통과 (1)" && p.amount === 1) && /\+1P 받았어요/.test(t), "오답노트 시험 통과 → +1P (하루 한도와 따로)");
+  await page.evaluate(() => openNotes()); await W(500);
+  ok(/🔒 오답노트 시험/.test(await text()), "다 졸업하면 다시 잠김 (또 모여야 열림)");
+  await page.evaluate(() => openMore()); await W(500);
   await shot("38_note_result");
 
   // ---------- 하루 추가 포인트 한도 (3P) ----------
-  const g1 = await page.evaluate(() => extraReward("더 풀기 보상")), g2 = await page.evaluate(() => extraReward("더 풀기 보상"));
-  ok(g1 === 1 && g2 === 0 && await page.evaluate(() => extraToday()) === 3, "추가 포인트는 하루 3P까지");
+  const g1 = await page.evaluate(() => extraReward("더 풀기 보상")), g2 = await page.evaluate(() => extraReward("더 풀기 보상")), g3 = await page.evaluate(() => extraReward("더 풀기 보상"));
+  ok(g1 === 1 && g2 === 1 && g3 === 0 && await page.evaluate(() => extraToday()) === 3, "더 풀기 추가 포인트는 하루 3P까지 (오답노트 통과는 따로)");
 
   // ---------- 한글 발음 끄기 · 로켓 분수 ----------
   ok(await page.evaluate(() => { S.settings[1].show_hangul = false; const a = HG("apple"); S.settings[1].show_hangul = true; return a === "" && HG("apple") !== ""; }), "아빠가 한글 발음을 끄면 안 보임");

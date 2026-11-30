@@ -662,6 +662,15 @@ function renderEn() {
   }
   if (E.phase === "test") {
     const qz = E.qs[E.qi];
+    if (qz.dir === "spell") {
+      if (qz.done) { qz.done = false; qz.pos = 0; qz.miss = 0; qz.tiles.forEach(x => { x.used = false; }); }   // 이어 하기로 돌아오면 그 단어 처음부터
+      view(`${topBar(t, "영어 단어 시험")}
+      <div class="px-4 pb-8">
+        <div class="h-2 bg-slate-200 rounded-full mb-4"><div class="h-2 bg-indigo-500 rounded-full" style="width:${Math.round(E.qi / E.qs.length * 100)}%"></div></div>
+        ${spellHtml(qz, "E.qs[E.qi]", "enSpellTap", `${E.qi + 1} / ${E.qs.length} · `)}
+      </div>`);
+      return;
+    }
     view(`${topBar(t, "영어 단어 시험")}
       <div class="px-4 pb-8">
         <div class="h-2 bg-slate-200 rounded-full mb-4"><div class="h-2 bg-indigo-500 rounded-full" style="width:${Math.round(E.qi / E.qs.length * 100)}%"></div></div>
@@ -699,6 +708,7 @@ function enStartTest() {
     const choices = shuffle([w[key], ...opts]);
     return { w, dir, prompt: dir === "en2ko" ? w.en : w.ko, choices, ans: choices.indexOf(w[key]) };
   });
+  mixSpell(E.qs, qz => qz.w);   // 2~3문제는 철자 맞추기
   E.qi = 0; E.right = 0; E.wrong = []; E.phase = "test"; E.tries++;
   renderEn();
 }
@@ -706,13 +716,20 @@ function enAnswer(i) {
   const qz = E.qs[E.qi];
   if (qz.done) return; qz.done = true;
   const ok = i === qz.ans;
-  if (ok) E.right++; else { E.wrong.push(qz.w); noteWrong("en", qz.w); }
   document.querySelectorAll("#choices .choice").forEach(b => {
     const k = Number(b.dataset.i);
     if (k === qz.ans) b.className += " !bg-emerald-500 !text-white";
     else if (k === i) b.className += " !bg-rose-500 !text-white";
     b.disabled = true;
   });
+  enGraded(qz, ok, ok ? 450 : 1100);
+}
+function enSpellTap(k) {
+  const qz = E.qs[E.qi];
+  if (spellTapQ(qz, k, "enSpellTap") === "done") enGraded(qz, qz.ok, qz.ok ? 900 : 1800);
+}
+function enGraded(qz, ok, wait) {
+  if (ok) E.right++; else { E.wrong.push(qz.w); noteWrong("en", qz.w); }
   setTimeout(async () => {
     E.qi++;
     if (E.qi < E.qs.length) return renderEn();
@@ -723,7 +740,7 @@ function enAnswer(i) {
         await finishTask(E.t, { score: E.right, total: E.qs.length, secs: Math.round((Date.now() - E.t0) / 1000), detail: { wrong: E.wrong.map(w => w.en), tries: E.tries, book: E.t.spec.book } });
       } catch (e) { fail(e); }
     }
-  }, ok ? 450 : 1100);
+  }, wait);
 }
 function enRetry() { E.phase = "cards"; E.i = 0; E.seen = new Set([0]); renderEn(); }
 
@@ -1121,10 +1138,10 @@ function pGift() {
       <label class="flex items-center justify-between">선물 목표 포인트 <input id="fGoal" type="number" value="${goal}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       ${"miss_ok_pct" in f ? `<label class="flex items-center justify-between">시험 통과: 틀려도 되는 비율 (%) <input id="fMiss" type="number" step="1" min="0" max="100" value="${missOk()}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       <p class="text-xs text-slate-500 -mt-1">영어 단어 시험·오답노트 시험에 똑같이 써요. 지금: 20문제 중 ${needRight(20)}개, 10문제 중 ${needRight(10)}개 이상 맞히면 통과</p>` : ""}
-      ${S.practiceDb ? `<label class="flex items-center justify-between">더 풀기·오답노트 하루 추가 포인트 한도 <input id="fExtra" type="number" step="1" min="0" value="${num(f.extra_cap)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>` : ""}
+      ${S.practiceDb ? `<label class="flex items-center justify-between">더 풀기 하루 추가 포인트 한도 <input id="fExtra" type="number" step="1" min="0" value="${num(f.extra_cap)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>` : ""}
       <input id="fNote" value="${esc(f.gift_note || "")}" placeholder="선물 안내 (예: 원하는 책 한 권 또는 1만 원 이하 선물)" class="w-full border rounded-xl px-3 py-2">
       <button onclick="saveFam()" class="w-full bg-indigo-600 text-white font-black rounded-xl py-3">💾 저장</button>
-      <p class="text-xs text-slate-500">늦게 한 과제는 포인트가 없어요. 한 과목·한 날짜 포인트는 한 번만 받아요. 더 풀기는 10개 맞힐 때마다 1P, 오답노트 시험 통과 1P (둘 합쳐 하루 한도까지) · 게임은 따로 하루 1P까지.</p></div>
+      <p class="text-xs text-slate-500">늦게 한 과제는 포인트가 없어요. 한 과목·한 날짜 포인트는 한 번만 받아요. 더 풀기는 10개 맞힐 때마다 1P (하루 한도까지) · 오답노트 시험은 틀린 문제가 하루 영어 단어 수만큼 모이면 열리고, 통과하면 1P (하루 한도와 따로) · 게임은 따로 하루 1P까지.</p></div>
   </div>`;
 }
 async function saveFam() {

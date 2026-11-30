@@ -151,19 +151,30 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   await click("text=✏️ 단어 시험 보기");
   ok(/영어 단어 시험/.test(await text()), "단어 시험 시작");
   await shot("04_en_test");
-  // 첫 시험은 2개 틀림 → 불통과 → 다시
-  for (let i = 0; i < 10; i++) {
+  // 🧩 철자 문제 풀기: 글자 블록을 실제로 눌러서 (wrong 이면 틀린 글자 n번 먼저)
+  const solveSpell = async (ref, tap, wrong = 0) => {
+    for (let m = 0; m < wrong; m++) await page.evaluate(([r, f]) => { const Q = (0, eval)(r), need = Q.w.en.toLowerCase()[Q.pos], k = Q.tiles.findIndex(x => !x.used && x.ch !== need); if (k >= 0) window[f](k); }, [ref, tap]);
+    for (let s = 0; s < 20; s++) {
+      const k = await page.evaluate(r => { const Q = (0, eval)(r); if (Q.done) return -1; const need = Q.w.en.toLowerCase()[Q.pos]; return Q.tiles.findIndex(x => !x.used && x.ch === need); }, ref);
+      if (k < 0) break; await page.click(`#spTiles button[data-k="${k}"]`);
+    }
+  };
+  const answerEn = async right => {
+    if (await page.evaluate(() => E.qs[E.qi].dir) === "spell") return solveSpell("E.qs[E.qi]", "enSpellTap", right ? 0 : 2);
     const a = await page.evaluate(() => E.qs[E.qi].ans);
-    await page.click(`#choices button[data-i="${i < 2 ? (a + 1) % 4 : a}"]`);
-    await page.waitForTimeout(i < 2 ? 1250 : 600);
-  }
+    await page.click(`#choices button[data-i="${right ? a : (a + 1) % 4}"]`);
+  };
+  const nSpell = await page.evaluate(() => E.qs.filter(q => q.dir === "spell").length);
+  ok(nSpell >= 1 && nSpell <= 3, `영어 시험 10문제 중 ${nSpell}문제는 🧩 철자 맞추기`);
+  // 첫 시험은 2개 틀림 → 불통과 → 다시
+  for (let i = 0; i < 10; i++) { await answerEn(i >= 2); await page.waitForTimeout(i < 2 ? 1950 : 1000); }
   t = await text();
   ok(/8 \/ 10/.test(t) && /다시 해 봐요/.test(t), "8/10은 불통과 → 다시 하기");
   await save();
   ok(state.db.tasks.find(x => x.kid_id === yw.id && x.day === T0 && x.subject === "en").status === "todo", "불통과면 아직 완료 아님");
   await click("text=다시 외우고 시험 보기");
   await click("text=✏️ 단어 시험 보기");
-  for (let i = 0; i < 10; i++) { const a = await page.evaluate(() => E.qs[E.qi].ans); await page.click(`#choices button[data-i="${a}"]`); await page.waitForTimeout(600); }
+  for (let i = 0; i < 10; i++) { await answerEn(true); await page.waitForTimeout(1000); }
   await page.waitForTimeout(500);
   ok(/10 \/ 10/.test(await text()) && /통과/.test(await text()), "두 번째 시험 통과");
   await save();
