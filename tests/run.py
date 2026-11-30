@@ -10,7 +10,7 @@ shim = here / ".pw_shim" / "playwright"
 shim.mkdir(parents=True, exist_ok=True)
 (shim / "index.js").write_text(f"module.exports = require({str(drv / 'package')!r});", encoding="utf-8")
 env = dict(os.environ, NODE_PATH=str(shim.parent))
-files = sys.argv[1:] or ["math_check.js", "content_check.js", "app_test.js", "inapp_test.js"]
+files = sys.argv[1:] or ["math_check.js", "content_check.js", "app_test.js", "inapp_test.js", "game_test.js"]
 bad = 0
 for f in files:
     r = subprocess.run([str(drv / ("node.exe" if os.name == "nt" else "node")), f], cwd=here, env=env,

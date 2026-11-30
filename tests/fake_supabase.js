@@ -13,7 +13,7 @@
   const isParent = () => PARENTS.includes(me());
   const isFamily = () => FAMILY.includes(me());
   const myKid = () => { const k = (DB.kids || []).find(k => k.auth_uid === me()); return k ? k.id : null; };
-  const OWN = { tasks: "kid_id", points: "kid_id", kid_settings: "kid_id" };
+  const OWN = { tasks: "kid_id", points: "kid_id", kid_settings: "kid_id", study_log: "kid_id", game_scores: "kid_id" };
   const UNIQUE = { tasks: ["kid_id", "day", "subject"], points: ["kid_id", "day", "reason"], kid_settings: ["kid_id"], wordbooks: ["name"], kids: ["login_id"] };
   const rlsErr = { data: null, error: { message: "new row violates row-level security policy" } };
 
@@ -31,6 +31,7 @@
     if (!me()) return false;
     if (isParent()) return true;
     if (t === "tasks") return (isFamily() || row.kid_id === myKid()) && op !== "delete";
+    if (t === "game_scores") return op === "insert" && (isFamily() || row.kid_id === myKid());
     if (t === "points") return op === "insert" && (isFamily() || row.kid_id === myKid()) && Number(row.amount) >= 0 && Number(row.amount) <= 5 && !/^선물/.test(row.reason);
     return false;
   }
@@ -114,6 +115,15 @@
   async function rpc(fn, args) {
     window.FAKE_CALLS.push(["rpc", fn, args]);
     if (fn === "is_parent") return { data: isParent(), error: null };
+    if (fn === "add_study_secs") {
+      if (window.FAKE_NO_STUDY) return { data: null, error: { message: "Could not find the function public.add_study_secs in the schema cache" } };
+      if (!(isParent() || isFamily() || args.p_kid === myKid())) return { data: null, error: { message: "권한이 없어요" } };
+      const sl = DB.study_log || (DB.study_log = []);
+      const s0 = Math.max(0, Math.min(args.p_secs || 0, 120)), g0 = Math.max(0, Math.min(args.p_game_secs || 0, s0));
+      let r = sl.find(x => x.kid_id === args.p_kid && x.day === args.p_day);
+      if (!r) sl.push(r = { kid_id: args.p_kid, day: args.p_day, secs: 0, game_secs: 0 });
+      r.secs += s0; r.game_secs += g0; return { data: null, error: null };
+    }
     if (fn === "is_family") return { data: isFamily(), error: null };
     if (fn === "register_family") {
       if (!isParent()) return { data: null, error: { message: "아빠 계정만 할 수 있어요" } };

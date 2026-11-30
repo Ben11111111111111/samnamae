@@ -30,6 +30,7 @@
   <script src="content/words.js"></script>
   <script src="content/reading.js"></script>
   <script src="content/audio.js"></script>
+  <script src="content/play.js"></script>
   <style>
     html, body { -webkit-tap-highlight-color: transparent; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; background: #f1f5f9; }
@@ -42,6 +43,7 @@
     .pop { animation: pop .35s ease-out; }
     @keyframes pop { from { transform: scale(.85); opacity: 0 } to { transform: scale(1); opacity: 1 } }
     input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+    @keyframes rise { from { transform: translateY(110%) } to { transform: translateY(calc(-62vh - 100%)) } }
     .passage u { text-decoration-color: #f59e0b; text-decoration-thickness: 3px; text-underline-offset: 4px; }
   </style>
 </head>
@@ -291,6 +293,7 @@ async function openKid(kid) {
   await loadKidTasks();
   await ensureTasks(kid, S.settings[kid.id]);
   await loadKidTasks();
+  await loadStudy(kid.id);
   renderKidHome();
 }
 async function loadKidTasks() {
@@ -399,10 +402,14 @@ async function renderKidHome() {
         <div class="h-4 bg-slate-100 rounded-full overflow-hidden"><div class="h-4 bg-gradient-to-r from-amber-400 to-pink-500 rounded-full" style="width:${pct}%"></div></div>
         ${S.fam.gift_note ? `<p class="text-xs text-slate-500 mt-2">선물: ${esc(S.fam.gift_note)}</p>` : ""}
       </div>
+      ${studyCard()}
       <h2 class="font-black text-lg pt-2">✏️ 오늘 할 일</h2>
       <div id="todayList" class="space-y-3">${todays.length ? todays.map(card).join("")
         : `<div class="bg-white rounded-2xl p-6 text-center text-slate-500 font-bold">${rest ? "오늘은 쉬는 날이에요 🎉" : "오늘 과제가 아직 없어요. 아빠에게 말해 줘요!"}</div>`}</div>
       ${doneN && doneN === todays.length ? `<div class="bg-emerald-50 border-2 border-emerald-200 rounded-2xl p-4 text-center font-black text-emerald-800 pop">🎉 오늘 공부 끝! 정말 잘했어요!</div>` : ""}
+      <button id="playBtn" onclick="openPlayground()" class="w-full text-left rounded-3xl p-4 text-white shadow-md bg-gradient-to-r from-fuchsia-500 via-violet-500 to-sky-500 flex items-center gap-3 active:scale-[.98] transition">
+        <div class="text-4xl">🎮</div><div class="flex-1"><p class="font-black text-xl">게임 놀이터</p><p class="text-xs text-white/90">풍선 터뜨리기 · 수학 로켓 · 짝 맞추기 · 철자 블록</p></div>
+        <span class="text-xs font-bold bg-white/25 rounded-full px-2.5 py-1">🎁 ${gameRewardsToday()}/${GAME_REWARD_MAX}</span></button>
       ${late.length ? `<h2 class="font-black text-lg pt-2">🐢 밀린 과제 <span class="text-xs font-bold text-slate-500">(지금 해도 기록은 남지만 포인트는 없어요)</span></h2>
         <div class="space-y-2">${late.map(t => `<button onclick="startTask(${t.id})" class="w-full flex items-center gap-3 bg-white rounded-xl p-3 shadow-sm text-left">
           <span class="text-2xl">${SUBJ[t.subject].icon}</span><div class="flex-1 min-w-0"><p class="font-bold">${md(t.day)} ${SUBJ[t.subject].name}</p><p class="text-xs text-slate-500 truncate">${taskLabel(t)}</p></div>
@@ -430,6 +437,7 @@ async function doInstall() { if (!deferredInstall) return; deferredInstall.promp
 function startTask(id) {
   const t = S.tasks.find(x => x.id === id);
   if (!t) return;
+  studyStart(false);
   if (t.subject === "en") return startEn(t).catch(fail);
   if (t.subject === "math") return startMath(t);
   if (t.subject === "read") return startRead(t);
@@ -440,7 +448,7 @@ function topBar(t, title) {
     <div class="flex-1"><p class="font-black">${SUBJ[t.subject].icon} ${title}</p><p class="text-[11px] text-slate-500">${md(t.day)} 과제${t.day < today() ? " · 늦게 하기" : ""}${t.status !== "todo" ? " · 이미 끝냄 (연습)" : ""}</p></div>
   </div>`;
 }
-async function backHome() { stopTimers(); if (S.role === "kid") { await loadKidTasks(); renderKidHome(); } }
+async function backHome() { stopTimers(); studyStop(); if (S.role === "kid") { await loadKidTasks(); renderKidHome(); } }
 function stopTimers() { try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {} }
 
 // 과제 끝 → 기록 + 포인트 (제날 끝내면 과목 포인트, 그날 과제 모두 끝나면 보너스)
@@ -813,6 +821,7 @@ async function openParent() {
   S.settings = {}; (sets || []).forEach(s => { S.settings[s.kid_id] = s; });
   S.tasks = tasks || []; S.points = pts || []; S.books = books || []; if (fam) S.fam = fam;
   try { const { data: fa } = await db.from("family_accounts").select("uid").limit(1); S.hasFamily = !!(fa && fa.length); } catch (e) { S.hasFamily = false; }
+  try { const r = await db.from("study_log").select("kid_id,day,secs,game_secs"); S.studyLog = r.error ? [] : r.data || []; } catch (e) { S.studyLog = []; }
   if (!S.pkid || !S.kids.find(k => k.id === S.pkid)) S.pkid = S.kids[0] ? S.kids[0].id : null;
   await Promise.all(S.kids.map(photoUrl));
   renderParent();
@@ -845,11 +854,13 @@ function pToday() {
     const tt = SUBJ_ORDER.map(s => ts.find(t => t.day === d0 && t.subject === s));
     const lateN = ts.filter(t => t.day < d0 && t.status === "todo").length;
     const tp = num(S.points.filter(p => p.kid_id === k.id && p.day === d0 && num(p.amount) > 0).reduce((a, p) => a + num(p.amount), 0));
-    const secs = ts.filter(t => t.day === d0 && t.secs).reduce((a, t) => a + t.secs, 0);
+    const sl = (S.studyLog || []).filter(r => r.kid_id === k.id), todayL = sl.find(r => r.day === d0) || {};
+    const secs = todayL.secs || 0, gsecs = todayL.game_secs || 0, allSecs = sl.reduce((a, r) => a + (r.secs || 0), 0);
     return `<div class="bg-white rounded-2xl shadow-sm p-4">
       <div class="flex items-center gap-3 mb-3">${avatar(k, S.photoUrls[k.photo] || "", "w-11 h-11")}
         <div class="flex-1"><p class="font-black">${esc(k.name)} <span class="text-xs text-slate-500">초${k.grade}</span></p>
-        <p class="text-xs text-slate-500">오늘 +${tp}P · 누적 ${totalPoints(k.id)}P${secs ? ` · 공부 ${Math.round(secs / 60)}분` : ""} · 연속 🔥${streakOf(ts)}일</p></div>
+        <p class="text-xs text-slate-500">오늘 +${tp}P · 누적 ${totalPoints(k.id)}P · 연속 🔥${streakOf(ts)}일</p>
+        <p class="text-xs text-slate-500">⏱️ 오늘 공부 <b class="text-indigo-700">${fmtMin(secs)}</b>${gsecs ? ` (게임 ${fmtMin(gsecs)})` : ""} · 누적 ${fmtMin(allSecs)} ${levelOf(allSecs).icon}</p></div>
         ${lateN ? `<span class="text-xs font-bold bg-rose-100 text-rose-700 rounded-lg px-2 py-1">밀린 ${lateN}</span>` : ""}</div>
       <div class="grid grid-cols-3 gap-2 text-center text-sm">${SUBJ_ORDER.map((s, i) => `<div class="bg-slate-50 rounded-xl py-2"><p class="text-xs text-slate-500">${SUBJ[s].icon} ${SUBJ[s].name}</p><p>${statusCell(tt[i])}</p></div>`).join("")}</div>
     </div>`;
