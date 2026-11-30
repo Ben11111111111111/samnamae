@@ -358,7 +358,7 @@ async function openNotes() {
       ${S.notesOk ? "" : `<div class="bg-amber-100 text-amber-900 rounded-2xl p-3 text-sm font-bold">오답노트를 쓰려면 아빠가 설정을 한 번 더 해야 해요. (아빠에게 말해 줘요)</div>`}
       <button id="noteTestBtn" onclick="noteStart()" class="w-full rounded-3xl p-4 text-white shadow-md bg-gradient-to-br from-rose-400 to-orange-500 text-left ${all ? "" : "opacity-50"}">
         <p class="font-black text-xl">📝 오답노트 시험 보기</p>
-        <p class="text-xs text-white/90 mt-1">최대 ${NOTE_MAX}문제 · 맞힌 것은 졸업 🎓 · ${NOTE_MIN_PT}문제 이상 시험에서 ${Math.round(PASS_RATE * 100)}% 넘게 맞히면 +1P</p></button>
+        <p class="text-xs text-white/90 mt-1">최대 ${NOTE_MAX}문제 · 맞힌 것은 졸업 🎓 · ${NOTE_MIN_PT}문제 이상 시험에서 ${100 - missOk()}% 이상 맞히면 +1P</p></button>
       <div class="flex gap-2">
         <button onclick="S.noteTab='en';openNotes()" class="flex-1 rounded-xl py-2.5 font-black ${tab === "en" ? "bg-slate-900 text-white" : "bg-white"}">🔤 영어 ${nEn}</button>
         <button onclick="S.noteTab='math';openNotes()" class="flex-1 rounded-xl py-2.5 font-black ${tab === "math" ? "bg-slate-900 text-white" : "bg-white"}">🔢 수학 ${nMa}</button></div>
@@ -380,7 +380,7 @@ async function noteStart() {
 }
 async function noteQuit() { if (PX && PX.res.length && !confirm("시험을 그만둘까요? 지금까지 푼 것은 기록되지 않아요.")) return; padDrop("nt_"); await openNotes(); }
 async function noteFinish() {
-  const n = PX.items.length, ok = PX.res.filter(r => r.ok), right = ok.length, pass = right >= Math.ceil(n * PASS_RATE);
+  const n = PX.items.length, ok = PX.res.filter(r => r.ok), right = ok.length, pass = passOf(right, n);
   S.mode = "noteres"; studyStop(); padDrop("nt_");
   PX.uR = right; PX.uT = n; pxFlush();
   const ids = ok.map(r => r.item.id).filter(Boolean);
@@ -393,7 +393,7 @@ async function noteFinish() {
   view(`<div class="min-h-screen bg-gradient-to-b ${pass ? "from-amber-100 to-pink-100" : "from-slate-100 to-sky-100"} p-5 pt-12 text-center safe-b">
     <div class="text-7xl pop">${pass ? "🎓" : "💪"}</div>
     <p class="text-3xl font-black mt-3">${right} / ${n}</p>
-    <p class="font-bold mt-1 ${pass ? "text-emerald-700" : "text-rose-600"}">${pass ? "오답노트 시험 통과!" : `${Math.ceil(n * PASS_RATE)}개 이상 맞혀야 통과예요. 다시 도전!`}</p>
+    <p class="font-bold mt-1 ${pass ? "text-emerald-700" : "text-rose-600"}">${pass ? "오답노트 시험 통과!" : `${needRight(n)}개 이상 맞혀야 통과예요. 다시 도전!`}</p>
     <p id="noteReward" class="mt-2 font-black text-emerald-700">${pass && n < NOTE_MIN_PT ? `${NOTE_MIN_PT}문제 이상 시험이어야 포인트를 받아요` : ""}</p>
     <div class="bg-white rounded-3xl shadow-sm p-4 mt-5 text-left text-sm divide-y divide-slate-100">${res.map(r => { const d = r.item.data || {};
       return `<div class="flex items-center gap-2 py-2"><span>${r.ok ? "🎓" : "❌"}</span><span class="flex-1 font-bold">${r.item.subject === "en" ? `${esc(d.en)} <span class="font-normal text-slate-500">${esc(d.ko)}</span>` : `${esc(d.q)} <span class="font-normal text-slate-500">= ${esc(SN_MATH.answerText(d))}</span>`}</span><span class="text-xs ${r.ok ? "text-emerald-700" : "text-rose-600"} font-bold">${r.ok ? "졸업" : "다시"}</span></div>`; }).join("")}</div>

@@ -83,7 +83,10 @@ const contentGrade = (g, have) => {
   return String(Math.min(...ks));
 };
 const READ_TYPE = { main: "중심 내용", detail: "세부 내용", vocab: "낱말 뜻", infer: "추론" };
-const PASS_RATE = 0.9;
+// 시험 통과 기준: 틀려도 되는 비율(%) · 아빠 화면에서 바꿈 (기본 10% → 20문제 중 18개)
+const missOk = () => (S.fam && S.fam.miss_ok_pct != null ? Math.max(0, Math.min(100, num(S.fam.miss_ok_pct))) : 10);
+const needRight = n => Math.max(0, n - Math.floor(n * missOk() / 100 + 1e-9));
+const passOf = (right, n) => right >= needRight(n);
 const BACKFILL_DAYS = 2;   // 앱을 안 연 날도 이틀 전까지는 밀린 과제로 만들어 줌
 
 let db = null;
@@ -650,7 +653,7 @@ function renderEn() {
         </div>
         <p class="text-center text-[11px] text-slate-400 -mt-2 mb-3">${audioUrlOf(w.en) ? "🎙️ 원어민 녹음" : "🤖 폰 음성"} · 소리가 안 나면 폰 소리 크기와 무음 모드를 확인해요</p>
         <button onclick="enStartTest()" class="w-full ${E.seen.size >= E.list.length ? "bg-indigo-600 text-white" : "bg-indigo-100 text-indigo-700"} font-black text-lg rounded-2xl py-4">✏️ 단어 시험 보기 ${E.seen.size >= E.list.length ? "" : `(${E.seen.size}/${E.list.length}개 봤어요)`}</button>
-        <p class="text-center text-xs text-slate-500 mt-2">${Math.round(PASS_RATE * 100)}% 이상 맞히면 통과!</p>
+        <p class="text-center text-xs text-slate-500 mt-2">${E.list.length}개 중 ${needRight(E.list.length)}개 이상 맞히면 통과! (${missOk()}%까지 틀려도 돼요)</p>
         <details class="mt-5 bg-white rounded-2xl p-4 shadow-sm"><summary class="font-bold text-sm cursor-pointer">📋 오늘 단어 한눈에 보기</summary>
           <div class="mt-3 divide-y divide-slate-100 text-sm">${E.list.map(x => `<div class="flex justify-between py-1.5"><span><b>${esc(x.en)}</b> ${hgTag(x.en, "text-xs text-slate-400")}</span><span class="text-slate-600">${esc(x.ko)}</span></div>`).join("")}</div></details>
       </div>`);
@@ -673,12 +676,12 @@ function renderEn() {
     return;
   }
   // 결과
-  const pass = E.right / E.qs.length >= PASS_RATE;
+  const pass = passOf(E.right, E.qs.length);
   view(`${topBar(t, "영어 단어 시험 결과")}
     <div class="px-4 pb-8 text-center">
       <div class="text-6xl mt-4 pop">${pass ? "🎉" : "💪"}</div>
       <p class="text-3xl font-black mt-2">${E.right} / ${E.qs.length}</p>
-      <p class="font-bold mt-1 ${pass ? "text-emerald-700" : "text-rose-600"}">${pass ? "통과! 정말 잘했어요" : `${Math.ceil(E.qs.length * PASS_RATE)}개 이상 맞혀야 통과예요. 다시 해 봐요!`}</p>
+      <p class="font-bold mt-1 ${pass ? "text-emerald-700" : "text-rose-600"}">${pass ? "통과! 정말 잘했어요" : `${needRight(E.qs.length)}개 이상 맞혀야 통과예요. 다시 해 봐요!`}</p>
       ${E.wrong.length ? `<div class="bg-white rounded-2xl shadow-sm p-4 mt-5 text-left"><p class="font-bold text-sm mb-2">틀린 단어</p>${E.wrong.map(w => `<div class="flex justify-between py-1 text-sm"><span><b>${esc(w.en)}</b> ${hgTag(w.en, "text-xs text-slate-400")}</span><span>${esc(w.ko)}</span></div>`).join("")}<p class="text-xs text-rose-600 mt-2">📒 틀린 단어는 오답노트에 모였어요</p></div>` : ""}
       ${pass ? `<button onclick="backHome()" class="w-full mt-6 bg-indigo-600 text-white font-black text-lg rounded-2xl py-4">홈으로</button>`
         : `<button onclick="enRetry()" class="w-full mt-6 bg-indigo-600 text-white font-black text-lg rounded-2xl py-4">다시 외우고 시험 보기</button>`}
@@ -715,7 +718,7 @@ function enAnswer(i) {
     if (E.qi < E.qs.length) return renderEn();
     E.phase = "result";
     renderEn();
-    if (E.right / E.qs.length >= PASS_RATE) {
+    if (passOf(E.right, E.qs.length)) {
       try {
         await finishTask(E.t, { score: E.right, total: E.qs.length, secs: Math.round((Date.now() - E.t0) / 1000), detail: { wrong: E.wrong.map(w => w.en), tries: E.tries, book: E.t.spec.book } });
       } catch (e) { fail(e); }
@@ -1116,6 +1119,8 @@ function pGift() {
       <label class="flex items-center justify-between">과목 하나 끝낼 때 <input id="fSub" type="number" step="0.5" value="${num(f.pt_subject)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       <label class="flex items-center justify-between">그날 과제 모두 끝내면 보너스 <input id="fBon" type="number" step="0.5" value="${num(f.pt_bonus)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       <label class="flex items-center justify-between">선물 목표 포인트 <input id="fGoal" type="number" value="${goal}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
+      ${"miss_ok_pct" in f ? `<label class="flex items-center justify-between">시험 통과: 틀려도 되는 비율 (%) <input id="fMiss" type="number" step="1" min="0" max="100" value="${missOk()}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
+      <p class="text-xs text-slate-500 -mt-1">영어 단어 시험·오답노트 시험에 똑같이 써요. 지금: 20문제 중 ${needRight(20)}개, 10문제 중 ${needRight(10)}개 이상 맞히면 통과</p>` : ""}
       ${S.practiceDb ? `<label class="flex items-center justify-between">더 풀기·오답노트 하루 추가 포인트 한도 <input id="fExtra" type="number" step="1" min="0" value="${num(f.extra_cap)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>` : ""}
       <input id="fNote" value="${esc(f.gift_note || "")}" placeholder="선물 안내 (예: 원하는 책 한 권 또는 1만 원 이하 선물)" class="w-full border rounded-xl px-3 py-2">
       <button onclick="saveFam()" class="w-full bg-indigo-600 text-white font-black rounded-xl py-3">💾 저장</button>
@@ -1125,6 +1130,7 @@ function pGift() {
 async function saveFam() {
   try {
     const row = { pt_subject: num($("fSub").value), pt_bonus: num($("fBon").value), goal: Math.max(1, num($("fGoal").value)), gift_note: $("fNote").value.trim() };
+    if ($("fMiss")) row.miss_ok_pct = Math.max(0, Math.min(100, Math.round(num($("fMiss").value))));
     if (S.practiceDb && $("fExtra")) row.extra_cap = Math.max(0, Math.min(20, num($("fExtra").value)));
     await q(db.from("family_settings").update(row).eq("id", 1), "포인트 규칙 저장");
     Object.assign(S.fam, row); toast("💾 저장했어요."); renderParent();

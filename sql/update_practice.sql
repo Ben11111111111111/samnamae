@@ -6,6 +6,8 @@
 
 -- 더 풀기·오답노트로 하루에 받을 수 있는 추가 포인트 (아빠 화면에서 바꿈)
 alter table public.family_settings add column if not exists extra_cap numeric not null default 3;
+-- 시험 통과 기준: 틀려도 되는 비율(%) · 기본 10% (영어 단어 시험·오답노트 시험)
+alter table public.family_settings add column if not exists miss_ok_pct int not null default 10 check (miss_ok_pct between 0 and 100);
 -- 영어 단어 옆 한글 발음 보이기 (아이별)
 alter table public.kid_settings add column if not exists show_hangul boolean not null default true;
 

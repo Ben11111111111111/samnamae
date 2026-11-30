@@ -31,7 +31,7 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
     window.FAKE_DB = {
       kids: [{ id: 1, name: "김두리", grade: 4, sort: 0, created_at: new Date().toISOString() }],
       kid_settings: [{ kid_id: 1, en_book: "builtin:4", en_per_day: 10, math_kinds: ["mul32", "fracadd"], math_count: 5, read_on: true, rest_days: "", show_hangul: true }],
-      family_settings: [{ id: 1, pt_subject: 1, pt_bonus: 1, goal: 50, gift_note: "", extra_cap: 3 }],
+      family_settings: [{ id: 1, pt_subject: 1, pt_bonus: 1, goal: 50, gift_note: "", extra_cap: 3, miss_ok_pct: 10 }],
       tasks: [], points: [], study_log: [], game_scores: [], wrong_notes: [], practice_log: [],
     };
     localStorage.setItem("fake_sess", "family@samnamae.example.com"); localStorage.setItem("sn_kid", "1");
@@ -188,6 +188,10 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   await page.evaluate(() => { S.ptab = "gift"; renderParent(); }); await W(200);
   await page.fill("#fExtra", "5"); await page.evaluate(() => saveFam()); await W(300);
   ok((await db()).family_settings[0].extra_cap === 5, "추가 포인트 한도 바꾸기 저장");
+  ok(await page.evaluate(() => [needRight(20), needRight(10), needRight(5), passOf(18, 20), passOf(17, 20)].join()) === "18,9,5,true,false", "기본 통과 기준: 10%까지 틀려도 통과");
+  ok(/20문제 중 18개/.test(await text()), "아빠 화면: 통과 기준 안내");
+  await page.fill("#fMiss", "30"); await page.evaluate(() => saveFam()); await W(300);
+  ok((await db()).family_settings[0].miss_ok_pct === 30 && await page.evaluate(() => [needRight(10), passOf(7, 10), passOf(6, 10)].join()) === "7,true,false", "통과 기준 30%로 바꾸기 → 10문제 중 7개면 통과");
   await page.evaluate(() => { S.ptab = "weak"; renderParent(); }); await W(200);
   ok(/오답노트 \(아직 못 고친 것 0개\)/.test(await text()), "약한 곳: 오답노트");
 
