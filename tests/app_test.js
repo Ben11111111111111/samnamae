@@ -23,12 +23,20 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   const browser = await chromium.launch();
   let fails = 0;
   const ok = (c, m) => { console.log((c ? "✅ " : "❌ ") + m); if (!c) fails++; };
+  const dictCalls = [];
   let state = { db: {}, users: {}, parents: [], store: {}, sess: "" };
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await ctx.route("**/*", route => {
     const u = route.request().url();
     if (u.startsWith("https://cdn.tailwindcss.com")) return route.fulfill({ contentType: "application/javascript", body: TW });
     if (u.includes("supabase-js")) return route.fulfill({ contentType: "application/javascript", body: FAKE });
+    // 원어민 발음 사전: 첫 단어만 녹음이 있는 것처럼, 나머지는 없음(404)
+    if (u.startsWith("https://api.dictionaryapi.dev/api/v2/entries/en/")) {
+      const w = decodeURIComponent(u.split("/").pop());
+      dictCalls.push(w);
+      if (dictCalls.length === 1) return route.fulfill({ contentType: "application/json", body: JSON.stringify([{ phonetics: [{ audio: `https://api.dictionaryapi.dev/media/pronunciations/en/${w}-uk.mp3` }, { audio: `https://api.dictionaryapi.dev/media/pronunciations/en/${w}-us.mp3` }] }]) });
+      return route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
+    }
     if (u.startsWith("http://sn.test/")) {
       const f = decodeURIComponent(u.slice("http://sn.test/".length).split("?")[0]) || "index.html";
       if (f === "config.js") return route.fulfill({ contentType: "application/javascript", body: 'window.SN_CONFIG={url:"https://fake.supabase.co",key:"anon"};window.SN_NO_SW=true;' });
@@ -123,6 +131,12 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   // ===== 4) 영어: 카드 → 시험 (모두 정답)
   await page.click("#todayList button:nth-child(1)"); await page.waitForTimeout(300);
   ok(/영어 단어 외우기/.test(await text()) && /1 \/ 10/.test(await text()), "영어 카드 화면");
+  ok(dictCalls.length === 10, "오늘 단어 10개 발음을 미리 찾음 (" + dictCalls.length + ")");
+  const aud = await page.evaluate(() => { const w = E.list[0].en.toLowerCase(); return { url: AUD_CACHE[w], none: AUD_CACHE[E.list[1].en.toLowerCase()] }; });
+  ok(/-us\.mp3$/.test(aud.url || "") && aud.none === "", "녹음은 미국 발음 먼저 고르고, 없는 단어는 폰 음성으로");
+  await click("text=🔊 듣기");
+  ok(/-us\.mp3$/.test(await page.evaluate(() => AUD.src)), "🔊 누르면 원어민 녹음 재생");
+  ok(/원어민 녹음/.test(await text()), "카드에 '원어민 녹음' 표시");
   await page.click("#enCard"); await page.waitForTimeout(500);
   await shot("03_en_card");
   for (let i = 0; i < 9; i++) await click("text=다음 ▶");

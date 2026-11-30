@@ -437,17 +437,69 @@ async function startEn(t) {
   const all = await getBookWords(s.book);
   const list = all.filter(w => w.no >= s.start && w.no <= s.end);
   if (!list.length) return toast("단어를 찾지 못했어요. 아빠에게 말해 줘요.");
+  view(`${topBar(t, "영어 단어 외우기")}<p class="text-center text-slate-500 font-bold pt-16">🔊 발음 준비 중...</p>`);
+  await prefetchAudio(list.map(w => w.en));
   E = { t, all, list, i: 0, phase: "cards", t0: Date.now(), tries: 0, seen: new Set([0]) };
   renderEn();
 }
-function speak(word) {
+// 🔊 발음: 원어민 녹음 파일(무료 영어사전 dictionaryapi.dev, 미국 발음 먼저)을 먼저 쓰고, 없으면 폰에 든 음성으로 읽기
+const AUD = new Audio(); AUD.preload = "auto";
+const AUD_CACHE = (() => { try { return JSON.parse(localStorage.getItem("sn_aud") || "{}"); } catch (e) { return {}; } })();
+const audKey = w => String(w || "").trim().toLowerCase();
+function saveAudCache() { try { localStorage.setItem("sn_aud", JSON.stringify(AUD_CACHE)); } catch (e) {} }
+async function fetchAudioUrl(word) {
+  const k = audKey(word);
+  if (!k || k in AUD_CACHE) return AUD_CACHE[k] || "";
   try {
-    if (!("speechSynthesis" in window)) return;
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 4000);
+    const r = await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/" + encodeURIComponent(k), { signal: ctl.signal });
+    clearTimeout(tm);
+    if (r.status === 404) { AUD_CACHE[k] = ""; saveAudCache(); return ""; }
+    if (!r.ok) return "";   // 잠깐 안 되는 것은 기억하지 않음
+    const d = await r.json();
+    const list = (Array.isArray(d) ? d : []).flatMap(x => (x.phonetics || []).map(p => p.audio)).filter(Boolean);
+    const ogg = !!AUD.canPlayType("audio/ogg");
+    const url = list.find(a => /-us\.mp3$/.test(a)) || list.find(a => /\.mp3$/.test(a)) || (ogg ? list[0] : "") || "";
+    AUD_CACHE[k] = url; saveAudCache();
+    return url;
+  } catch (e) { return ""; }
+}
+// 카드를 열 때 오늘 단어 소리를 미리 찾아 둠 (누르자마자 바로 나오게)
+function prefetchAudio(words, waitMs = 2500) {
+  const all = Promise.all(words.map(fetchAudioUrl));
+  return Promise.race([all, new Promise(r => setTimeout(r, waitMs))]);
+}
+let _ttsVoice = null;
+function pickVoice() {
+  if (!("speechSynthesis" in window)) return null;
+  const vs = speechSynthesis.getVoices() || [];
+  return vs.find(v => /en[-_]US/i.test(v.lang) && /Samantha|Google US|Google|Aria|Jenny|Natural/i.test(v.name))
+    || vs.find(v => /en[-_]US/i.test(v.lang)) || vs.find(v => /^en/i.test(v.lang)) || null;
+}
+if ("speechSynthesis" in window) { _ttsVoice = pickVoice(); speechSynthesis.onvoiceschanged = () => { _ttsVoice = pickVoice(); }; }
+function ttsSpeak(word) {
+  try {
+    if (!("speechSynthesis" in window)) { toast("이 폰에서는 발음 듣기가 안 돼요. 크롬이나 사파리로 열어 주세요."); return; }
     speechSynthesis.cancel();
+    if (speechSynthesis.paused) speechSynthesis.resume();
     const u = new SpeechSynthesisUtterance(word); u.lang = "en-US"; u.rate = 0.85;
-    const v = (speechSynthesis.getVoices() || []).find(v => /^en[-_]US/i.test(v.lang)); if (v) u.voice = v;
-    speechSynthesis.speak(u);
+    if (_ttsVoice) u.voice = _ttsVoice;
+    setTimeout(() => speechSynthesis.speak(u), 60);   // 멈춘 바로 뒤에 말하면 안 나오는 폰이 있어 잠깐 쉬고
   } catch (e) {}
+}
+function speak(word) {
+  const url = AUD_CACHE[audKey(word)];
+  try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {}
+  if (url) {
+    try {
+      AUD.pause(); AUD.src = url; AUD.currentTime = 0;
+      const p = AUD.play();
+      if (p && p.catch) p.catch(() => ttsSpeak(word));
+      return;
+    } catch (e) {}
+  }
+  if (url === undefined) fetchAudioUrl(word);   // 다음번엔 녹음으로
+  ttsSpeak(word);
 }
 function renderEn() {
   const t = E.t;
@@ -467,6 +519,7 @@ function renderEn() {
           <button onclick="speak(E.list[E.i].en)" class="flex-1 bg-white rounded-xl py-3 font-black shadow-sm">🔊 듣기</button>
           <button onclick="enMove(1)" class="flex-1 bg-white rounded-xl py-3 font-black shadow-sm ${E.i < E.list.length - 1 ? "" : "opacity-40"}">다음 ▶</button>
         </div>
+        <p class="text-center text-[11px] text-slate-400 -mt-2 mb-3">${AUD_CACHE[audKey(w.en)] ? "🎙️ 원어민 녹음" : "🤖 폰 음성"} · 소리가 안 나면 폰 소리 크기와 무음 모드를 확인해요</p>
         <button onclick="enStartTest()" class="w-full ${E.seen.size >= E.list.length ? "bg-indigo-600 text-white" : "bg-indigo-100 text-indigo-700"} font-black text-lg rounded-2xl py-4">✏️ 단어 시험 보기 ${E.seen.size >= E.list.length ? "" : `(${E.seen.size}/${E.list.length}개 봤어요)`}</button>
         <p class="text-center text-xs text-slate-500 mt-2">${Math.round(PASS_RATE * 100)}% 이상 맞히면 통과!</p>
         <details class="mt-5 bg-white rounded-2xl p-4 shadow-sm"><summary class="font-bold text-sm cursor-pointer">📋 오늘 단어 한눈에 보기</summary>
