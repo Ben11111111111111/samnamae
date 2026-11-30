@@ -1,0 +1,277 @@
+// 우리집 공부방 브라우저 테스트 (가짜 Supabase, 휴대폰 화면 크기)
+//  아빠 계정 만들기 → 아이 3명 등록 → 아이 로그인 → 오늘 과제 3개 → 영어·수학·국어 풀기 → 포인트 4P
+//  → 다른 아이는 남의 기록 못 봄 → 아빠 화면(오늘·달력·약한 곳) → 선물 주기 → 밀린 과제는 포인트 없음
+const { chromium } = require("playwright");
+const fs = require("fs"), path = require("path");
+const ROOT = path.join(__dirname, "..");
+const TW = fs.readFileSync(path.join(__dirname, "..", "..", "pqrs-admin", "tests", "browser", "vendor", "tailwind.global.js"), "utf8");
+const FAKE = fs.readFileSync(path.join(__dirname, "fake_supabase.js"), "utf8");
+const SHOTS = path.join(__dirname, "shots"); fs.mkdirSync(SHOTS, { recursive: true });
+const read = f => fs.readFileSync(path.join(ROOT, f), "utf8");
+const has = f => fs.existsSync(path.join(ROOT, f));
+// 단어·지문 파일이 아직 없으면 작은 예시로 대신
+const STUB_WORDS = `window.SN_WORDS={"3":${JSON.stringify(Array.from({ length: 40 }, (_, i) => ({ en: "word" + i, ko: "뜻" + i })))},"4":${JSON.stringify(Array.from({ length: 40 }, (_, i) => ({ en: "four" + i, ko: "넷" + i })))},"6":${JSON.stringify(Array.from({ length: 40 }, (_, i) => ({ en: "six" + i, ko: "여섯" + i })))}};`;
+const P = (g, i) => ({ id: `r${g}-0${i}`, title: `예시 지문 ${g}-${i}`, topic: "과학", text: "첫 문단입니다. 「관찰」은 자세히 보는 일이에요.\n\n둘째 문단입니다.",
+  questions: ["main", "detail", "vocab", "infer"].map((type, k) => ({ type, q: `질문 ${k + 1}`, choices: ["가", "나", "다", "라"], answer: k % 4, why: "이유" })) });
+const STUB_READ = `window.SN_READING={"3":${JSON.stringify([1, 2, 3].map(i => P(3, i)))},"4":${JSON.stringify([1, 2].map(i => P(4, i)))},"6":${JSON.stringify([1, 2].map(i => P(6, i)))}};`;
+
+const KST = () => new Date(Date.now() + 9 * 3600e3);
+const T0 = KST().toISOString().slice(0, 10);
+const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+
+(async () => {
+  const browser = await chromium.launch();
+  let fails = 0;
+  const ok = (c, m) => { console.log((c ? "✅ " : "❌ ") + m); if (!c) fails++; };
+  let state = { db: {}, users: {}, parents: [], store: {}, sess: "" };
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await ctx.route("**/*", route => {
+    const u = route.request().url();
+    if (u.startsWith("https://cdn.tailwindcss.com")) return route.fulfill({ contentType: "application/javascript", body: TW });
+    if (u.includes("supabase-js")) return route.fulfill({ contentType: "application/javascript", body: FAKE });
+    if (u.startsWith("http://sn.test/")) {
+      const f = decodeURIComponent(u.slice("http://sn.test/".length).split("?")[0]) || "index.html";
+      if (f === "config.js") return route.fulfill({ contentType: "application/javascript", body: 'window.SN_CONFIG={url:"https://fake.supabase.co",key:"anon"};window.SN_NO_SW=true;' });
+      if (f === "content/words.js" && !has(f)) return route.fulfill({ contentType: "application/javascript", body: STUB_WORDS });
+      if (f === "content/reading.js" && !has(f)) return route.fulfill({ contentType: "application/javascript", body: STUB_READ });
+      if (has(f)) return route.fulfill({ contentType: f.endsWith(".html") ? "text/html" : f.endsWith(".png") ? "image/png" : "application/javascript", body: fs.readFileSync(path.join(ROOT, f)) });
+    }
+    return route.fulfill({ status: 204, body: "" });
+  });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on("pageerror", e => errs.push(String(e)));
+  const cerrs = [];
+  page.on("console", m => { if (m.type() === "error") cerrs.push(m.text()); });
+  page.on("dialog", d => d.accept());
+  await page.addInitScript(() => {
+    const s = JSON.parse(sessionStorage.getItem("__state") || "null");
+    if (s) { window.FAKE_DB = s.db; window.FAKE_USERS = s.users; window.FAKE_PARENTS = s.parents; window.FAKE_STORE = s.store; if (s.sess) localStorage.setItem("fake_sess", s.sess); else localStorage.removeItem("fake_sess"); }
+  });
+  const save = async () => { state = await page.evaluate(() => ({ db: window.FAKE_DB, users: window.FAKE_USERS, parents: window.FAKE_PARENTS, store: window.FAKE_STORE, sess: localStorage.getItem("fake_sess") || "" })); };
+  // 같은 가짜 DB로 새로 열기 (앱을 껐다 켜는 것과 같음)
+  const reopen = async (mutate) => {
+    await save(); if (mutate) mutate(state);
+    await page.goto("http://sn.test/index.html");
+    await page.evaluate(s => sessionStorage.setItem("__state", JSON.stringify(s)), state);
+    await page.goto("http://sn.test/index.html");
+    await page.waitForTimeout(600);
+  };
+  const text = () => page.evaluate(() => document.body.innerText);
+  const click = async (sel) => { await page.click(sel); await page.waitForTimeout(250); };
+  const shot = n => page.screenshot({ path: path.join(SHOTS, n + ".png"), fullPage: false });
+
+  // ===== 1) 처음 열기 → 아빠 계정 만들기
+  await page.goto("http://sn.test/index.html"); await page.waitForTimeout(600);
+  ok(/우리집 공부방/.test(await text()) && /아이디/.test(await text()), "처음 화면: 아이 로그인 칸");
+  await shot("01_login");
+  await click("text=👨 아빠");
+  await page.fill("#lgEmail", "dad@test.com"); await page.fill("#lgPw", "secret123");
+  await click("text=처음이에요");
+  await page.waitForTimeout(400);
+  ok(/아빠 화면/.test(await text()), "아빠 계정 만들기 → 아빠 화면");
+
+  // ===== 2) 아이 3명 등록
+  await click("text=👧 아이 관리");
+  for (const [name, g, id, pin] of [["김하나", 6, "hana", "1111"], ["김두리", 4, "duri", "2222"], ["김세찬", 3, "sechan", "3333"]]) {
+    await page.fill("#nName", name); await page.selectOption("#nGrade", String(g)); await page.fill("#nId", id); await page.fill("#nPin", pin);
+    await click("text=등록하기"); await page.waitForTimeout(400);
+    if (!/아이 등록/.test(await text())) await click("text=👧 아이 관리");
+  }
+  await save();
+  ok(state.db.kids.length === 3 && state.db.kid_settings.length === 3, "아이 3명 + 기본 과제 설정 생김");
+  const yw = state.db.kids.find(k => k.login_id === "hana");
+  const ywSet = state.db.kid_settings.find(s => s.kid_id === yw.id);
+  ok(ywSet.en_book === "builtin:6" && ywSet.math_kinds.includes("fracdiv") && ywSet.read_on, "하나(초6) 기본: 초6 단어 + 초6 연산 + 독해");
+  const mg = state.db.kids.find(k => k.login_id === "sechan");
+  ok(state.db.kid_settings.find(s => s.kid_id === mg.id).math_kinds.includes("times"), "세찬(초3) 기본: 곱셈구구 포함");
+
+  // 사진 바꾸기 (사진첩에서 고른 것처럼)
+  await click("text=👧 아이 관리");
+  const png = fs.readFileSync(path.join(ROOT, "icons", "icon-192.png"));
+  await page.setInputFiles(`input[type=file][onchange*="changePhoto(${yw.id}"]`, { name: "me.png", mimeType: "image/png", buffer: png });
+  await page.waitForTimeout(1500);
+  await save();
+  ok(/^kid-\d+-\d+\.jpg$/.test(state.db.kids.find(k => k.id === yw.id).photo || ""), "사진 바꾸기 → 비공개 저장소에 저장 " + cerrs.join(" | "));
+  await shot("08_parent_kids");
+
+  // ===== 3) 아이(하나) 로그인 → 오늘 과제 3개
+  await click("text=로그아웃");
+  await page.fill("#lgId", "hana"); await page.fill("#lgPin", "9999"); await click("text=들어가기");
+  ok(/비밀번호가 달라요/.test(await text()), "틀린 비밀번호는 못 들어감");
+  await page.fill("#lgPin", "1111"); await click("text=들어가기"); await page.waitForTimeout(500);
+  let t = await text();
+  ok(/김하나, 안녕/.test(t) && /오늘 할 일/.test(t), "하나 로그인 → 홈");
+  await save();
+  const myTasks = () => state.db.tasks.filter(x => x.kid_id === yw.id && x.day === T0);
+  ok(myTasks().length === 3 && ["en", "math", "read"].every(s => myTasks().some(x => x.subject === s)), "오늘 과제 3개 자동 생성 (영어·수학·국어)");
+  ok(myTasks().find(x => x.subject === "en").spec.start === 1 && myTasks().find(x => x.subject === "en").spec.end === 10, "영어는 1~10번부터");
+  await shot("02_kid_home");
+
+  // ===== 4) 영어: 카드 → 시험 (모두 정답)
+  await page.click("#todayList button:nth-child(1)"); await page.waitForTimeout(300);
+  ok(/영어 단어 외우기/.test(await text()) && /1 \/ 10/.test(await text()), "영어 카드 화면");
+  await page.click("#enCard"); await page.waitForTimeout(500);
+  await shot("03_en_card");
+  for (let i = 0; i < 9; i++) await click("text=다음 ▶");
+  await click("text=✏️ 단어 시험 보기");
+  ok(/영어 단어 시험/.test(await text()), "단어 시험 시작");
+  await shot("04_en_test");
+  // 첫 시험은 2개 틀림 → 불통과 → 다시
+  for (let i = 0; i < 10; i++) {
+    const a = await page.evaluate(() => E.qs[E.qi].ans);
+    await page.click(`#choices button[data-i="${i < 2 ? (a + 1) % 4 : a}"]`);
+    await page.waitForTimeout(i < 2 ? 1250 : 600);
+  }
+  t = await text();
+  ok(/8 \/ 10/.test(t) && /다시 해 봐요/.test(t), "8/10은 불통과 → 다시 하기");
+  await save();
+  ok(state.db.tasks.find(x => x.kid_id === yw.id && x.day === T0 && x.subject === "en").status === "todo", "불통과면 아직 완료 아님");
+  await click("text=다시 외우고 시험 보기");
+  await click("text=✏️ 단어 시험 보기");
+  for (let i = 0; i < 10; i++) { const a = await page.evaluate(() => E.qs[E.qi].ans); await page.click(`#choices button[data-i="${a}"]`); await page.waitForTimeout(600); }
+  await page.waitForTimeout(500);
+  ok(/10 \/ 10/.test(await text()) && /통과/.test(await text()), "두 번째 시험 통과");
+  await save();
+  const enT = state.db.tasks.find(x => x.kid_id === yw.id && x.day === T0 && x.subject === "en");
+  ok(enT.status === "done" && enT.score === 10 && enT.detail.tries === 2, "영어 과제 완료 기록 (2번째 시도)");
+  ok(state.db.points.some(p => p.kid_id === yw.id && p.reason === "영어 완료" && p.amount === 1), "영어 완료 +1P");
+  await click("text=홈으로");
+
+  // ===== 5) 수학: 처음 2문제 틀리고 → 다시 풀어서 끝
+  await page.click("#todayList button:nth-child(2)"); await page.waitForTimeout(300);
+  ok(/수학 연산/.test(await text()), "수학 화면");
+  await shot("05_math");
+  const answerMath = async (wrong) => {
+    await page.evaluate(w => {
+      const p = MA.probs[MA.cur], set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      const bad = x => String(Number(x) + 1);
+      if (p.fmt === "divr") { set("mq", p.ans.q); set("mr", w ? bad(p.ans.r) : p.ans.r); }
+      else if (p.fmt === "frac") { if (p.ans.d === 1) set("mw", w ? bad(p.ans.n) : p.ans.n); else { set("mn", w ? bad(p.ans.n) : p.ans.n); set("md", p.ans.d); } }
+      else set("mv", w ? bad(p.ans) : p.ans);
+    }, wrong);
+    await page.click("#mBtn"); await page.waitForTimeout(wrong ? 200 : 700);
+    if (wrong) { await page.click("#mBtn"); await page.waitForTimeout(250); }
+  };
+  for (let i = 0; i < 20; i++) await answerMath(i < 2);
+  ok(/틀린 문제 2개를 다시 풀어요/.test(await text()), "틀린 2문제 다시 풀기 안내");
+  await click("text=다시 풀기");
+  for (let i = 0; i < 2; i++) await answerMath(false);
+  await page.waitForTimeout(500);
+  ok(/처음에 18 \/ 20 맞힘/.test(await text()), "수학 결과: 처음 18/20");
+  await shot("06_math_done");
+  await save();
+  const mT = state.db.tasks.find(x => x.kid_id === yw.id && x.day === T0 && x.subject === "math");
+  ok(mT.status === "done" && mT.score === 18 && mT.total === 20 && Object.keys(mT.detail.kinds).length >= 4, "수학 완료 기록 + 종류별 정답");
+  await click("text=홈으로");
+
+  // ===== 6) 국어: 지문 읽고 4문제 (1개 틀림)
+  await page.click("#todayList button:nth-child(3)"); await page.waitForTimeout(300);
+  ok(/국어 독해/.test(await text()), "국어 독해 화면");
+  await shot("07_read");
+  const ans = await page.evaluate(() => RD.P.questions.map(q => q.answer));
+  for (let i = 0; i < 4; i++) { await page.evaluate(([qi, ci]) => readPick(qi, ci), [i, i === 3 ? (ans[i] + 1) % 4 : ans[i]]); }
+  await click("text=채점하기"); await page.waitForTimeout(500);
+  ok(/3 \/ 4 맞혔어요/.test(await text()) && /💡/.test(await text()), "국어 채점 3/4 + 정답 이유");
+  await page.waitForTimeout(400);
+  await save();
+  const myPts = () => state.db.points.filter(p => p.kid_id === yw.id).reduce((a, p) => a + Number(p.amount), 0);
+  ok(myPts() === 4, "세 과목 다 끝 → 3P + 보너스 1P = 4P (지금 " + myPts() + ")");
+  await click("text=홈으로");
+  t = await text();
+  ok(/오늘 공부 끝/.test(t) && /4P/.test(t), "홈: 오늘 공부 끝 + 4P");
+  await shot("09_kid_done");
+
+  // 이미 끝낸 과제를 다시 해도 포인트 또 안 줌
+  await page.click("#todayList button:nth-child(3)"); await page.waitForTimeout(300);
+  for (let i = 0; i < 4; i++) await page.evaluate(([qi, ci]) => readPick(qi, ci), [i, ans[i]]);
+  await click("text=채점하기"); await page.waitForTimeout(500);
+  await save();
+  ok(myPts() === 4, "끝낸 과제 다시 해도 포인트 그대로");
+  await click("text=홈으로");
+
+  // ===== 7) 다른 아이(세찬)는 하나 기록을 못 봄 + 초3 과제
+  await click("text=나가기");
+  await page.fill("#lgId", "sechan"); await page.fill("#lgPin", "3333"); await click("text=들어가기"); await page.waitForTimeout(500);
+  const seen = await page.evaluate(async () => (await db.from("tasks").select("*")).data.map(t => t.kid_id));
+  ok(seen.length === 3 && seen.every(id => id === mg.id), "세찬 로그인: 자기 과제만 보임");
+  const seenPts = await page.evaluate(async () => (await db.from("points").select("*")).data.length);
+  ok(seenPts === 0, "세찬: 하나 포인트 안 보임");
+  ok(/기본 단어 초3/.test(await text()), "세찬: 초3 단어장");
+
+  // ===== 8) 밀린 과제: 이틀 전에 가입한 것으로 → 어제·그제 과제 생김, 늦게 하면 포인트 없음
+  await reopen(s => { const k = s.db.kids.find(k => k.login_id === "sechan"); k.created_at = new Date(Date.now() - 3 * 86400e3).toISOString(); });
+  t = await text();
+  ok(/밀린 과제/.test(t), "앱 다시 열기: 밀린 과제 보임");
+  await save();
+  const mgT = state.db.tasks.filter(x => x.kid_id === mg.id);
+  ok(mgT.length === 9, "어제·그제 과제도 생김 (3일 × 3과목 = " + mgT.length + ")");
+  const enDays = mgT.filter(x => x.subject === "en").sort((a, b) => a.day.localeCompare(b.day));
+  ok(enDays.map(x => x.spec.start).join(",") === "1,11,21" || enDays.map(x => x.spec.start).join(",") === "11,21,1", "영어 범위가 날마다 이어짐 (" + enDays.map(x => x.day.slice(5) + ":" + x.spec.start).join(" ") + ")");
+  // 그제 국어를 늦게 하기
+  const lateRead = mgT.find(x => x.subject === "read" && x.day === addDays(T0, -2));
+  await page.evaluate(id => startTask(id), lateRead.id); await page.waitForTimeout(300);
+  const ans2 = await page.evaluate(() => RD.P.questions.map(q => q.answer));
+  for (let i = 0; i < 4; i++) await page.evaluate(([qi, ci]) => readPick(qi, ci), [i, ans2[i]]);
+  await click("text=채점하기"); await page.waitForTimeout(500);
+  await save();
+  ok(state.db.tasks.find(x => x.id === lateRead.id).status === "late" && !state.db.points.some(p => p.kid_id === mg.id), "밀린 과제 완료 = 늦게(🐢), 포인트 없음");
+  await click("text=홈으로");
+
+  // ===== 9) 아빠 화면: 오늘·달력·약한 곳
+  await click("text=나가기");
+  await click("text=👨 아빠"); await page.fill("#lgEmail", "dad@test.com"); await page.fill("#lgPw", "secret123"); await click("text=아빠 로그인"); await page.waitForTimeout(500);
+  t = await text();
+  ok(/김하나/.test(t) && /✅ 10\/10/.test(t) && /✅ 18\/20/.test(t) && /✅ 3\/4/.test(t), "아빠 오늘: 하나 세 과목 ✅ 점수");
+  ok(/누적 4P/.test(t), "아빠 오늘: 하나 누적 4P");
+  ok(/밀린 2/.test(t) || /밀린 \d/.test(t), "아빠 오늘: 세찬 밀린 과제 수");
+  await shot("10_parent_today");
+  await click("text=📅 달력");
+  ok(/최근 5주/.test(await text()), "달력 화면");
+  await shot("11_parent_cal");
+  await click("text=🔍 약한 곳");
+  t = await text();
+  ok(/자주 틀린 영단어/.test(t) && /연산 종류별/.test(t) && /독해 유형별/.test(t), "약한 곳: 영단어·연산·독해");
+  ok(/추론/.test(t), "약한 곳: 틀린 독해 유형(추론) 보임");
+  await shot("12_parent_weak");
+
+  // ===== 10) 과제 설정 바꾸기 + 포인트 규칙 + 선물
+  await click("text=⚙️ 과제 설정");
+  await page.fill("#sPer", "15"); await page.uncheck(`.sKind[value="percent"]`); await page.check(`.sRest[value="일"]`);
+  await click("text=💾 저장"); await page.waitForTimeout(300);
+  await save();
+  const ns = state.db.kid_settings.find(s => s.kid_id === yw.id);
+  ok(ns.en_per_day === 15 && !ns.math_kinds.includes("percent") && ns.rest_days === "일", "과제 설정 저장 (단어 15개, 백분율 빼기, 일요일 쉼)");
+  await click("text=🎁 포인트·선물");
+  await page.fill("#fGoal", "4"); await page.fill("#fNote", "보드게임"); await click("text=💾 저장");
+  await page.waitForTimeout(300);
+  await page.click(`button[onclick="giveGift(${yw.id})"]`); await page.waitForTimeout(500);
+  await save();
+  ok(myPts() === 0 && state.db.points.some(p => p.kid_id === yw.id && /^선물 지급/.test(p.reason) && p.amount === -4), "선물 주기 → 4P 빠짐 (0P)");
+  await page.fill(`#gAmt${yw.id}`, "2"); await page.fill(`#gWhy${yw.id}`, "심부름"); await page.click(`button[onclick="givePoint(${yw.id})"]`); await page.waitForTimeout(500);
+  await save();
+  ok(myPts() === 2, "아빠가 포인트 직접 주기 +2P");
+  await shot("13_parent_gift");
+
+  // ===== 11) 단어장 CSV 올리기 (보카 형식 칸 이름)
+  await click("text=📚 단어장");
+  await page.fill("#wName", "겨울방학 단어");
+  await page.setInputFiles("#wFile", { name: "voca.csv", mimeType: "text/csv", buffer: Buffer.from("﻿분류,단어번호,영어단어,발음기호,뜻\nA,1,apple,[ˈæpl],사과\nA,2,\"bridge\",,\"다리, 교량\"\n", "utf8") });
+  await click('button[onclick="uploadBook()"]'); await page.waitForTimeout(800);
+  await save();
+  const wb = (state.db.wordbooks || []).find(b => b.name === "겨울방학 단어");
+  const ws = (state.db.words || []).filter(w => wb && w.book_id === wb.id);
+  ok(wb && ws.length === 2 && ws[1].en === "bridge" && ws[1].ko === "다리, 교량", "CSV 단어장 올리기 (영어단어·뜻 칸 찾기, 따옴표 처리)");
+
+  // ===== 12) 비밀번호 바꾸기
+  await click("text=👧 아이 관리");
+  await page.fill(`#kP${mg.id}`, "4444"); await page.click(`button[onclick="resetPin(${mg.id})"]`); await page.waitForTimeout(300);
+  await click("text=로그아웃");
+  await page.fill("#lgId", "sechan"); await page.fill("#lgPin", "4444"); await click("text=들어가기"); await page.waitForTimeout(500);
+  ok(/김세찬, 안녕/.test(await text()), "아빠가 바꾼 새 비밀번호로 로그인");
+
+  ok(errs.length === 0, "화면 오류 없음 " + errs.join(" | "));
+  await browser.close();
+  console.log("실패: " + fails);
+  process.exit(fails ? 1 : 0);
+})().catch(e => { console.error("❌ 테스트 중단: " + (e && e.stack || e)); process.exit(1); });

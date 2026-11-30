@@ -1,0 +1,974 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>우리집 공부방</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#4f46e5">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="우리집 공부방">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+  <script src="config.js"></script>
+  <script src="content/math.js"></script>
+  <script src="content/words.js"></script>
+  <script src="content/reading.js"></script>
+  <style>
+    html, body { -webkit-tap-highlight-color: transparent; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; background: #f1f5f9; }
+    .safe-b { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+    .card3d { perspective: 1000px; }
+    .card3d-in { transition: transform .45s; transform-style: preserve-3d; position: relative; }
+    .card3d.flip .card3d-in { transform: rotateY(180deg); }
+    .card3d-f, .card3d-b { backface-visibility: hidden; -webkit-backface-visibility: hidden; position: absolute; inset: 0; }
+    .card3d-b { transform: rotateY(180deg); }
+    .pop { animation: pop .35s ease-out; }
+    @keyframes pop { from { transform: scale(.85); opacity: 0 } to { transform: scale(1); opacity: 1 } }
+    input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+    .passage u { text-decoration-color: #f59e0b; text-decoration-thickness: 3px; text-underline-offset: 4px; }
+  </style>
+</head>
+<body class="min-h-screen text-slate-800">
+  <div id="app" class="max-w-xl mx-auto min-h-screen"></div>
+  <div id="toast" class="fixed left-1/2 -translate-x-1/2 bottom-6 z-50 hidden max-w-sm w-[90%] text-center bg-slate-900 text-white text-sm font-bold rounded-2xl px-4 py-3 shadow-lg"></div>
+
+<script>
+// =====================================================================
+// 우리집 공부방 (삼남매 학습관리) — 아이 화면 + 아빠 화면
+// =====================================================================
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const kstNow = () => new Date(Date.now() + 9 * 3600e3);
+const today = () => kstNow().toISOString().slice(0, 10);
+const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const wkOf = d => "일월화수목금토"[new Date(d + "T00:00:00Z").getUTCDay()];
+const kstDateOf = ts => ts ? new Date(new Date(ts).getTime() + 9 * 3600e3).toISOString().slice(0, 10) : "";
+const md = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const num = v => Math.round((parseFloat(v) || 0) * 100) / 100;
+const SUBJ = { en: { icon: "🔤", name: "영어", color: "sky" }, math: { icon: "🔢", name: "수학", color: "violet" }, read: { icon: "📖", name: "국어", color: "amber" } };
+const SUBJ_ORDER = ["en", "math", "read"];
+const EMAIL_DOMAIN = "samnamae.example.com";
+const kidEmail = id => `${String(id).trim().toLowerCase()}@${EMAIL_DOMAIN}`;
+const kidPw = pin => `sn#${pin}#k`;
+const contentGrade = g => (Number(g) <= 3 ? "3" : Number(g) <= 4 ? "4" : "6");
+const READ_TYPE = { main: "중심 내용", detail: "세부 내용", vocab: "낱말 뜻", infer: "추론" };
+const PASS_RATE = 0.9;
+const BACKFILL_DAYS = 2;   // 앱을 안 연 날도 이틀 전까지는 밀린 과제로 만들어 줌
+
+let db = null;
+const S = { role: null, kid: null, kids: [], settings: {}, fam: { pt_subject: 1, pt_bonus: 1, goal: 50, gift_note: "" }, tasks: [], points: [], books: [], photoUrls: {}, ptab: "today", pkid: null };
+
+function toast(msg, ms = 2200) {
+  const t = $("toast"); t.textContent = msg; t.classList.remove("hidden");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), ms);
+}
+function view(html) { $("app").innerHTML = html; window.scrollTo(0, 0); }
+async function q(p, what) {
+  const r = await p;
+  if (r && r.error) { console.error(what, r.error); throw new Error((what ? what + ": " : "") + (r.error.message || r.error)); }
+  return r ? r.data : null;
+}
+function fail(e) { console.error(e); toast("⚠️ " + (e && e.message ? e.message : e), 4000); }
+
+// =====================================================================
+// 시작 · 로그인
+// =====================================================================
+async function boot() {
+  const C = window.SN_CONFIG || {};
+  if (!C.url || !C.key || !window.supabase) return renderNeedConfig();
+  db = window.supabase.createClient(C.url, C.key);
+  try {
+    const { data } = await db.auth.getSession();
+    if (!data || !data.session) return renderLogin();
+    await afterLogin();
+  } catch (e) { fail(e); renderLogin(); }
+}
+
+function renderNeedConfig() {
+  view(`<div class="p-6 pt-16 text-center">
+    <div class="text-6xl mb-4">🏠</div>
+    <h1 class="text-2xl font-black mb-2">우리집 공부방</h1>
+    <p class="text-slate-600 text-sm leading-relaxed">아직 저장소(Supabase)가 연결되지 않았어요.<br><b>config.js</b> 파일에 주소와 공개 키를 넣어 주세요.</p>
+  </div>`);
+}
+
+function renderLogin(tab = "kid", msg = "") {
+  const kidForm = `
+    <label class="block text-sm font-bold text-slate-600 mb-1">아이디</label>
+    <input id="lgId" autocomplete="username" autocapitalize="off" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 text-lg mb-3" placeholder="아빠가 정해 준 아이디">
+    <label class="block text-sm font-bold text-slate-600 mb-1">비밀번호 (숫자 4자리)</label>
+    <input id="lgPin" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 text-2xl tracking-[0.5em] mb-4" placeholder="••••">
+    <button onclick="kidLogin()" class="w-full bg-indigo-600 text-white font-black text-lg rounded-xl py-3.5">들어가기</button>`;
+  const parentForm = `
+    <label class="block text-sm font-bold text-slate-600 mb-1">이메일</label>
+    <input id="lgEmail" type="email" autocomplete="username" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 mb-3">
+    <label class="block text-sm font-bold text-slate-600 mb-1">비밀번호</label>
+    <input id="lgPw" type="password" autocomplete="current-password" class="w-full border-2 border-slate-200 rounded-xl px-4 py-3 mb-4">
+    <button onclick="parentLogin()" class="w-full bg-slate-900 text-white font-black text-lg rounded-xl py-3.5">아빠 로그인</button>
+    <button onclick="parentSignup()" class="w-full mt-3 text-sm text-slate-500 underline">처음이에요 · 위 이메일·비밀번호로 아빠 계정 만들기</button>`;
+  view(`<div class="p-5 pt-12">
+    <div class="text-center mb-8"><div class="text-6xl mb-2">🏠</div><h1 class="text-3xl font-black">우리집 공부방</h1>
+      <p class="text-slate-500 text-sm mt-1">매일 조금씩, 꾸준히!</p></div>
+    <div class="bg-white rounded-3xl shadow-sm p-5">
+      <div class="grid grid-cols-2 gap-2 bg-slate-100 rounded-2xl p-1 mb-5">
+        <button onclick="renderLogin('kid')" class="py-2 rounded-xl font-bold ${tab === "kid" ? "bg-white shadow text-indigo-700" : "text-slate-500"}">🧒 아이</button>
+        <button onclick="renderLogin('parent')" class="py-2 rounded-xl font-bold ${tab === "parent" ? "bg-white shadow text-slate-900" : "text-slate-500"}">👨 아빠</button>
+      </div>
+      ${tab === "kid" ? kidForm : parentForm}
+      <p id="lgMsg" class="text-rose-600 text-sm font-bold mt-3 text-center">${esc(msg)}</p>
+    </div>
+  </div>`);
+}
+
+async function kidLogin() {
+  const id = $("lgId").value.trim(), pin = $("lgPin").value.trim();
+  if (!id || !/^\d{4}$/.test(pin)) return ($("lgMsg").textContent = "아이디와 숫자 4자리 비밀번호를 넣어 주세요.");
+  const { error } = await db.auth.signInWithPassword({ email: kidEmail(id), password: kidPw(pin) });
+  if (error) return ($("lgMsg").textContent = "아이디나 비밀번호가 달라요. 아빠에게 물어봐요!");
+  await afterLogin();
+}
+async function parentLogin() {
+  const email = $("lgEmail").value.trim(), password = $("lgPw").value;
+  const { error } = await db.auth.signInWithPassword({ email, password });
+  if (error) return ($("lgMsg").textContent = "이메일이나 비밀번호가 달라요.");
+  await afterLogin();
+}
+async function parentSignup() {
+  const email = $("lgEmail").value.trim(), password = $("lgPw").value;
+  if (!email || password.length < 6) return ($("lgMsg").textContent = "이메일과 6자 이상 비밀번호를 넣어 주세요.");
+  const { data, error } = await db.auth.signUp({ email, password });
+  if (error) return ($("lgMsg").textContent = "계정을 만들지 못했어요: " + error.message);
+  if (!data.session) return ($("lgMsg").textContent = "Supabase에서 '이메일 확인(Confirm email)'을 꺼야 바로 쓸 수 있어요. 끈 뒤 다시 로그인해 주세요.");
+  const { data: ok } = await db.rpc("claim_parent");
+  if (!ok) { await db.auth.signOut(); return ($("lgMsg").textContent = "이미 아빠 계정이 있어요. 그 계정으로 로그인해 주세요."); }
+  await afterLogin();
+}
+async function logout() { await db.auth.signOut(); S.role = null; renderLogin(); }
+
+async function afterLogin() {
+  const { data: isParent } = await db.rpc("is_parent");
+  S.fam = (await q(db.from("family_settings").select("*").eq("id", 1).maybeSingle(), "포인트 규칙")) || S.fam;
+  if (isParent) { S.role = "parent"; return openParent(); }
+  const kids = await q(db.from("kids").select("*"), "아이 정보");
+  if (!kids || !kids.length) {
+    return view(`<div class="p-6 pt-20 text-center"><div class="text-5xl mb-3">🤔</div>
+      <p class="font-bold mb-6">이 계정에 연결된 아이가 없어요.<br>아빠에게 물어봐 주세요.</p>
+      <button onclick="logout()" class="px-5 py-3 rounded-xl bg-slate-200 font-bold">로그아웃</button></div>`);
+  }
+  S.role = "kid";
+  await openKid(kids[0]);
+}
+
+// =====================================================================
+// 공통: 사진 · 단어장 · 포인트
+// =====================================================================
+async function photoUrl(kid) {
+  if (!kid || !kid.photo) return "";
+  if (S.photoUrls[kid.photo]) return S.photoUrls[kid.photo];
+  try {
+    const { data } = await db.storage.from("photos").createSignedUrl(kid.photo, 60 * 60 * 24);
+    return (S.photoUrls[kid.photo] = (data && data.signedUrl) || "");
+  } catch (e) { return ""; }
+}
+function avatar(kid, url, size = "w-12 h-12", text = "text-xl") {
+  return url ? `<img src="${esc(url)}" alt="" class="${size} rounded-full object-cover border-2 border-white shadow">`
+    : `<div class="${size} rounded-full bg-indigo-100 text-indigo-700 font-black ${text} flex items-center justify-center border-2 border-white shadow">${esc(String(kid.name || "?").slice(-2, -1) || String(kid.name || "?")[0])}</div>`;
+}
+
+const bookCache = {};
+function builtinBooks() {
+  const W = window.SN_WORDS || {};
+  return Object.keys(W).map(g => ({ key: "builtin:" + g, name: `기본 단어 (초${g} 수준)`, size: W[g].length }));
+}
+function bookName(key) {
+  if (String(key).startsWith("builtin:")) return `기본 단어 초${String(key).slice(8)}`;
+  const b = (S.books || []).find(x => "book:" + x.id === key);
+  return b ? b.name : "단어장";
+}
+async function getBookWords(key) {
+  if (bookCache[key]) return bookCache[key];
+  let list = [];
+  if (String(key).startsWith("builtin:")) {
+    list = ((window.SN_WORDS || {})[String(key).slice(8)] || []).map((w, i) => ({ no: i + 1, en: w.en, ko: w.ko }));
+  } else if (String(key).startsWith("book:")) {
+    const id = String(key).slice(5);
+    for (let from = 0; ; from += 1000) {
+      const rows = await q(db.from("words").select("no,en,ko").eq("book_id", id).order("no", { ascending: true }).range(from, from + 999), "단어");
+      list = list.concat(rows || []);
+      if (!rows || rows.length < 1000) break;
+    }
+  }
+  return (bookCache[key] = list);
+}
+const totalPoints = (kidId, pts = S.points) => num(pts.filter(p => p.kid_id === kidId).reduce((a, p) => a + num(p.amount), 0));
+
+// =====================================================================
+// 아이 화면
+// =====================================================================
+async function openKid(kid) {
+  S.kid = kid;
+  const [st, pts] = await Promise.all([
+    q(db.from("kid_settings").select("*").eq("kid_id", kid.id).maybeSingle(), "과제 설정"),
+    q(db.from("points").select("*").eq("kid_id", kid.id), "포인트"),
+  ]);
+  S.settings[kid.id] = st || {};
+  S.points = pts || [];
+  if (String((st || {}).en_book || "").startsWith("book:")) S.books = (await q(db.from("wordbooks").select("id,name"), "단어장")) || [];
+  await loadKidTasks();
+  await ensureTasks(kid, S.settings[kid.id]);
+  await loadKidTasks();
+  renderKidHome();
+}
+async function loadKidTasks() {
+  S.tasks = (await q(db.from("tasks").select("*").eq("kid_id", S.kid.id).gte("day", addDays(today(), -60)).order("day", { ascending: false }), "과제")) || [];
+}
+
+// 그날 과제가 없으면 설정대로 만들기 (오늘 + 이틀 전까지, 쉬는 요일 빼고)
+async function ensureTasks(kid, st) {
+  st = st || {};
+  const rest = String(st.rest_days || "").split(/[,\s]+/).filter(Boolean);
+  const start = kstDateOf(kid.created_at) || today();
+  const days = [];
+  for (let i = BACKFILL_DAYS; i >= 0; i--) { const d = addDays(today(), -i); if (d >= start && !rest.includes(wkOf(d))) days.push(d); }
+  if (!days.length) return;
+  const have = new Set(S.tasks.map(t => t.day + "|" + t.subject));
+  const g = contentGrade(kid.grade);
+  const lastOf = async subj => {
+    const r = await q(db.from("tasks").select("day,spec").eq("kid_id", kid.id).eq("subject", subj).order("day", { ascending: false }).limit(1), "지난 과제");
+    return r && r[0] ? r[0].spec || {} : null;
+  };
+  let lastEn = null, lastRead = null, gotEn = false, gotRead = false;
+  const rows = [];
+  for (const d of days) {
+    // 영어
+    if (st.en_book && Number(st.en_per_day) > 0 && !have.has(d + "|en")) {
+      if (!gotEn) { lastEn = await lastOf("en"); gotEn = true; }
+      const words = await getBookWords(st.en_book);
+      if (words.length) {
+        let s = lastEn && lastEn.book === st.en_book ? Number(lastEn.end) + 1 : 1;
+        if (s > words.length) s = 1;
+        const e = Math.min(s + Number(st.en_per_day) - 1, words.length);
+        const spec = { book: st.en_book, bookName: bookName(st.en_book), start: s, end: e };
+        rows.push({ kid_id: kid.id, day: d, subject: "en", spec }); lastEn = spec;
+      }
+    }
+    // 수학
+    const kinds = (st.math_kinds || []).filter(k => window.SN_MATH && SN_MATH.KINDS[k]);
+    if (kinds.length && Number(st.math_count) > 0 && !have.has(d + "|math")) {
+      rows.push({ kid_id: kid.id, day: d, subject: "math", spec: { kinds, count: Number(st.math_count) } });
+    }
+    // 국어
+    const R = (window.SN_READING || {})[g] || [];
+    if (st.read_on !== false && R.length && !have.has(d + "|read")) {
+      if (!gotRead) { lastRead = await lastOf("read"); gotRead = true; }
+      const idx = lastRead && lastRead.grade === g ? (Number(lastRead.idx) + 1) % R.length : 0;
+      const spec = { grade: g, idx, title: R[idx].title };
+      rows.push({ kid_id: kid.id, day: d, subject: "read", spec }); lastRead = spec;
+    }
+  }
+  if (rows.length) await q(db.from("tasks").upsert(rows, { onConflict: "kid_id,day,subject", ignoreDuplicates: true }), "오늘 과제 만들기");
+}
+
+function taskLabel(t) {
+  const s = t.spec || {};
+  if (t.subject === "en") return `${esc(s.bookName || bookName(s.book))} ${s.start}~${s.end}번 (${s.end - s.start + 1}개)`;
+  if (t.subject === "math") return `연산 ${s.count}문제 · ${(s.kinds || []).map(k => SN_MATH.KINDS[k] ? SN_MATH.KINDS[k].label.replace(/\s*\(.*\)$/, "") : k).slice(0, 2).join(", ")}${(s.kinds || []).length > 2 ? " 등" : ""}`;
+  if (t.subject === "read") return `지문 읽고 4문제 · ${esc(s.title || "")}`;
+  return "";
+}
+function streakOf(tasks) {
+  const byDay = {};
+  tasks.forEach(t => { (byDay[t.day] = byDay[t.day] || []).push(t); });
+  let d = today(), n = 0;
+  const allDone = d0 => byDay[d0] && byDay[d0].every(t => t.status !== "todo");
+  if (!allDone(d)) d = addDays(d, -1);
+  while (allDone(d)) { n++; d = addDays(d, -1); }
+  return n;
+}
+
+async function renderKidHome() {
+  const kid = S.kid, t0 = today();
+  const url = await photoUrl(kid);
+  const todays = SUBJ_ORDER.map(s => S.tasks.find(t => t.day === t0 && t.subject === s)).filter(Boolean);
+  const late = S.tasks.filter(t => t.day < t0 && t.status === "todo").sort((a, b) => a.day.localeCompare(b.day));
+  const total = totalPoints(kid.id), goal = num(S.fam.goal) || 50;
+  const pct = Math.max(0, Math.min(100, Math.round(total / goal * 100)));
+  const doneN = todays.filter(t => t.status !== "todo").length;
+  const st = streakOf(S.tasks);
+  const rest = String((S.settings[kid.id] || {}).rest_days || "").includes(wkOf(t0));
+  const card = t => {
+    const s = SUBJ[t.subject], done = t.status !== "todo";
+    return `<button onclick="startTask(${t.id})" class="w-full text-left bg-white rounded-2xl p-4 shadow-sm border-2 ${done ? "border-emerald-200" : "border-transparent"} flex items-center gap-3 active:scale-[.98] transition">
+      <div class="text-3xl w-12 h-12 rounded-xl flex items-center justify-center bg-${s.color}-50">${s.icon}</div>
+      <div class="flex-1 min-w-0"><p class="font-black text-lg">${s.name}</p><p class="text-xs text-slate-500 truncate">${taskLabel(t)}</p></div>
+      ${done ? `<div class="text-right"><span class="text-2xl">✅</span><p class="text-[11px] text-emerald-700 font-bold">${t.score ?? ""}${t.total ? "/" + t.total : ""}</p></div>`
+        : `<span class="shrink-0 bg-indigo-600 text-white text-sm font-black px-4 py-2 rounded-xl">시작</span>`}
+    </button>`;
+  };
+  const hist = S.points.slice().sort((a, b) => String(b.created_at || b.day).localeCompare(String(a.created_at || a.day))).slice(0, 6);
+  view(`<div class="safe-b">
+    <div class="bg-gradient-to-br from-indigo-600 to-violet-600 text-white px-5 pt-8 pb-16 rounded-b-[2rem]">
+      <div class="flex items-center gap-3">
+        ${avatar(kid, url, "w-14 h-14", "text-2xl")}
+        <div class="flex-1"><p class="text-indigo-100 text-xs font-bold">${md(t0)} (${wkOf(t0)})</p><p class="text-2xl font-black">${esc(kid.name)}, 안녕! 👋</p></div>
+        <button onclick="logout()" class="text-xs text-indigo-100 underline">나가기</button>
+      </div>
+      <div class="mt-5 flex gap-2 text-sm">
+        <div class="flex-1 bg-white/15 rounded-xl px-3 py-2"><p class="text-indigo-100 text-[11px] font-bold">오늘</p><p class="font-black text-lg">${doneN} / ${todays.length}</p></div>
+        <div class="flex-1 bg-white/15 rounded-xl px-3 py-2"><p class="text-indigo-100 text-[11px] font-bold">연속</p><p class="font-black text-lg">🔥 ${st}일</p></div>
+        <div class="flex-1 bg-white/15 rounded-xl px-3 py-2"><p class="text-indigo-100 text-[11px] font-bold">포인트</p><p class="font-black text-lg" id="kidTotal">${total}P</p></div>
+      </div>
+    </div>
+    <div class="px-4 -mt-10 space-y-3">
+      <div class="bg-white rounded-2xl p-4 shadow-sm">
+        <div class="flex justify-between text-sm font-bold mb-2"><span>🎁 선물까지</span><span class="text-indigo-700">${total >= goal ? "🎉 선물 받을 수 있어요! 아빠에게 말해요" : `${num(goal - total)}P 남음`}</span></div>
+        <div class="h-4 bg-slate-100 rounded-full overflow-hidden"><div class="h-4 bg-gradient-to-r from-amber-400 to-pink-500 rounded-full" style="width:${pct}%"></div></div>
+        ${S.fam.gift_note ? `<p class="text-xs text-slate-500 mt-2">선물: ${esc(S.fam.gift_note)}</p>` : ""}
+      </div>
+      <h2 class="font-black text-lg pt-2">✏️ 오늘 할 일</h2>
+      <div id="todayList" class="space-y-3">${todays.length ? todays.map(card).join("")
+        : `<div class="bg-white rounded-2xl p-6 text-center text-slate-500 font-bold">${rest ? "오늘은 쉬는 날이에요 🎉" : "오늘 과제가 아직 없어요. 아빠에게 말해 줘요!"}</div>`}</div>
+      ${doneN && doneN === todays.length ? `<div class="bg-emerald-50 border-2 border-emerald-200 rounded-2xl p-4 text-center font-black text-emerald-800 pop">🎉 오늘 공부 끝! 정말 잘했어요!</div>` : ""}
+      ${late.length ? `<h2 class="font-black text-lg pt-2">🐢 밀린 과제 <span class="text-xs font-bold text-slate-500">(지금 해도 기록은 남지만 포인트는 없어요)</span></h2>
+        <div class="space-y-2">${late.map(t => `<button onclick="startTask(${t.id})" class="w-full flex items-center gap-3 bg-white rounded-xl p-3 shadow-sm text-left">
+          <span class="text-2xl">${SUBJ[t.subject].icon}</span><div class="flex-1 min-w-0"><p class="font-bold">${md(t.day)} ${SUBJ[t.subject].name}</p><p class="text-xs text-slate-500 truncate">${taskLabel(t)}</p></div>
+          <span class="text-xs font-bold bg-amber-100 text-amber-800 px-3 py-1.5 rounded-lg">늦게 하기</span></button>`).join("")}</div>` : ""}
+      ${hist.length ? `<h2 class="font-black text-lg pt-2">💎 최근 포인트</h2>
+        <div class="bg-white rounded-2xl shadow-sm divide-y divide-slate-100 text-sm">${hist.map(p => `<div class="flex justify-between px-4 py-2.5"><span class="text-slate-500 w-12">${md(p.day)}</span><span class="flex-1">${esc(p.reason)}</span><b class="${num(p.amount) < 0 ? "text-rose-600" : "text-emerald-700"}">${num(p.amount) > 0 ? "+" : ""}${num(p.amount)}P</b></div>`).join("")}</div>` : ""}
+      ${installHelp()}
+    </div>
+  </div>`);
+}
+
+function installHelp() {
+  if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) return "";
+  return `<details class="bg-white rounded-2xl p-4 shadow-sm text-sm mt-4">
+    <summary class="font-bold cursor-pointer">📲 휴대폰 홈 화면에 앱으로 추가하기</summary>
+    ${deferredInstall ? `<button onclick="doInstall()" class="mt-3 w-full bg-indigo-600 text-white font-bold rounded-xl py-2.5">지금 설치하기</button>` : ""}
+    <p class="mt-3"><b>갤럭시(크롬)</b>: 오른쪽 위 ⋮ → <b>홈 화면에 추가</b> (또는 <b>앱 설치</b>)</p>
+    <p class="mt-1"><b>아이폰(사파리)</b>: 아래 가운데 공유 버튼 <b>⬆</b> → <b>홈 화면에 추가</b></p>
+  </details>`;
+}
+let deferredInstall = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferredInstall = e; });
+async function doInstall() { if (!deferredInstall) return; deferredInstall.prompt(); deferredInstall = null; }
+
+function startTask(id) {
+  const t = S.tasks.find(x => x.id === id);
+  if (!t) return;
+  if (t.subject === "en") return startEn(t).catch(fail);
+  if (t.subject === "math") return startMath(t);
+  if (t.subject === "read") return startRead(t);
+}
+function topBar(t, title) {
+  return `<div class="sticky top-0 z-10 bg-slate-100/95 backdrop-blur px-4 py-3 flex items-center gap-2">
+    <button onclick="backHome()" class="w-10 h-10 rounded-full bg-white shadow-sm font-black text-lg">←</button>
+    <div class="flex-1"><p class="font-black">${SUBJ[t.subject].icon} ${title}</p><p class="text-[11px] text-slate-500">${md(t.day)} 과제${t.day < today() ? " · 늦게 하기" : ""}${t.status !== "todo" ? " · 이미 끝냄 (연습)" : ""}</p></div>
+  </div>`;
+}
+async function backHome() { stopTimers(); if (S.role === "kid") { await loadKidTasks(); renderKidHome(); } }
+function stopTimers() { try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {} }
+
+// 과제 끝 → 기록 + 포인트 (제날 끝내면 과목 포인트, 그날 과제 모두 끝나면 보너스)
+async function finishTask(t, r) {
+  if (S.role !== "kid") return;
+  const first = t.status === "todo";
+  if (!first) { toast("연습 완료! (이미 끝낸 과제라 기록은 그대로예요)"); return; }
+  const late = t.day < today();
+  const patch = { status: late ? "late" : "done", score: r.score, total: r.total, secs: r.secs, detail: r.detail, done_at: new Date().toISOString() };
+  await q(db.from("tasks").update(patch).eq("id", t.id), "과제 저장");
+  Object.assign(t, patch);
+  if (late) { toast("늦게 하기 완료! 기록에 남았어요 🐢"); return; }
+  let got = 0;
+  if (await addPoint(t.day, `${SUBJ[t.subject].name} 완료`, S.fam.pt_subject)) got += num(S.fam.pt_subject);
+  const day = (await q(db.from("tasks").select("subject,status").eq("kid_id", S.kid.id).eq("day", t.day), "오늘 과제")) || [];
+  if (day.length && day.every(x => x.status === "done") && await addPoint(t.day, "오늘 과제 모두 완료 보너스", S.fam.pt_bonus)) got += num(S.fam.pt_bonus);
+  S.points = (await q(db.from("points").select("*").eq("kid_id", S.kid.id), "포인트")) || S.points;
+  if (got) toast(`🎉 +${num(got)}P 받았어요!`, 2600);
+}
+async function addPoint(day, reason, amount) {
+  amount = num(amount);
+  if (!(amount > 0)) return false;
+  const have = await q(db.from("points").select("id").eq("kid_id", S.kid.id).eq("day", day).eq("reason", reason).limit(1), "포인트 확인");
+  if (have && have.length) return false;
+  await q(db.from("points").upsert({ kid_id: S.kid.id, day, reason, amount }, { onConflict: "kid_id,day,reason", ignoreDuplicates: true }), "포인트 저장");
+  return true;
+}
+
+// ---------------- 영어: 카드로 외우기 → 단어 시험 ----------------
+let E = null;
+async function startEn(t) {
+  const s = t.spec || {};
+  if (s.book && s.book.startsWith("book:") && !S.books.length) S.books = (await q(db.from("wordbooks").select("id,name"), "단어장")) || [];
+  const all = await getBookWords(s.book);
+  const list = all.filter(w => w.no >= s.start && w.no <= s.end);
+  if (!list.length) return toast("단어를 찾지 못했어요. 아빠에게 말해 줘요.");
+  E = { t, all, list, i: 0, phase: "cards", t0: Date.now(), tries: 0, seen: new Set([0]) };
+  renderEn();
+}
+function speak(word) {
+  try {
+    if (!("speechSynthesis" in window)) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(word); u.lang = "en-US"; u.rate = 0.85;
+    const v = (speechSynthesis.getVoices() || []).find(v => /^en[-_]US/i.test(v.lang)); if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  } catch (e) {}
+}
+function renderEn() {
+  const t = E.t;
+  if (E.phase === "cards") {
+    const w = E.list[E.i];
+    view(`${topBar(t, "영어 단어 외우기")}
+      <div class="px-4 pb-8">
+        <p class="text-center text-sm font-bold text-slate-500 mb-3">${E.i + 1} / ${E.list.length} · 카드를 누르면 뜻이 보여요</p>
+        <div id="enCard" class="card3d h-64 mb-4" onclick="this.classList.toggle('flip')">
+          <div class="card3d-in h-64">
+            <div class="card3d-f bg-white rounded-3xl shadow-md flex flex-col items-center justify-center p-6"><p class="text-5xl font-black text-sky-700 break-all text-center">${esc(w.en)}</p><p class="text-xs text-slate-400 mt-4">눌러서 뜻 보기</p></div>
+            <div class="card3d-b bg-sky-600 text-white rounded-3xl shadow-md flex flex-col items-center justify-center p-6"><p class="text-3xl font-black text-center break-keep">${esc(w.ko)}</p><p class="text-sky-100 mt-3 text-lg">${esc(w.en)}</p></div>
+          </div>
+        </div>
+        <div class="flex gap-2 mb-4">
+          <button onclick="enMove(-1)" class="flex-1 bg-white rounded-xl py-3 font-black shadow-sm ${E.i ? "" : "opacity-40"}">◀ 이전</button>
+          <button onclick="speak(E.list[E.i].en)" class="flex-1 bg-white rounded-xl py-3 font-black shadow-sm">🔊 듣기</button>
+          <button onclick="enMove(1)" class="flex-1 bg-white rounded-xl py-3 font-black shadow-sm ${E.i < E.list.length - 1 ? "" : "opacity-40"}">다음 ▶</button>
+        </div>
+        <button onclick="enStartTest()" class="w-full ${E.seen.size >= E.list.length ? "bg-indigo-600 text-white" : "bg-indigo-100 text-indigo-700"} font-black text-lg rounded-2xl py-4">✏️ 단어 시험 보기 ${E.seen.size >= E.list.length ? "" : `(${E.seen.size}/${E.list.length}개 봤어요)`}</button>
+        <p class="text-center text-xs text-slate-500 mt-2">${Math.round(PASS_RATE * 100)}% 이상 맞히면 통과!</p>
+        <details class="mt-5 bg-white rounded-2xl p-4 shadow-sm"><summary class="font-bold text-sm cursor-pointer">📋 오늘 단어 한눈에 보기</summary>
+          <div class="mt-3 divide-y divide-slate-100 text-sm">${E.list.map(x => `<div class="flex justify-between py-1.5"><b>${esc(x.en)}</b><span class="text-slate-600">${esc(x.ko)}</span></div>`).join("")}</div></details>
+      </div>`);
+    speak(w.en);
+    return;
+  }
+  if (E.phase === "test") {
+    const qz = E.qs[E.qi];
+    view(`${topBar(t, "영어 단어 시험")}
+      <div class="px-4 pb-8">
+        <div class="h-2 bg-slate-200 rounded-full mb-4"><div class="h-2 bg-indigo-500 rounded-full" style="width:${Math.round(E.qi / E.qs.length * 100)}%"></div></div>
+        <p class="text-sm font-bold text-slate-500 mb-2">${E.qi + 1} / ${E.qs.length} · ${qz.dir === "en2ko" ? "뜻으로 알맞은 것은?" : "영어 단어로 알맞은 것은?"}</p>
+        <div class="bg-white rounded-3xl shadow-sm p-6 text-center mb-4"><p class="${qz.dir === "en2ko" ? "text-4xl text-sky-700" : "text-3xl"} font-black break-keep">${esc(qz.prompt)}</p>
+          ${qz.dir === "en2ko" ? `<button onclick="speak(E.qs[E.qi].w.en)" class="mt-2 text-sm">🔊</button>` : ""}</div>
+        <div id="choices" class="grid gap-2">${qz.choices.map((c, i) => `<button onclick="enAnswer(${i})" data-i="${i}" class="choice bg-white rounded-2xl py-4 px-4 text-lg font-bold shadow-sm text-left">${esc(c)}</button>`).join("")}</div>
+      </div>`);
+    return;
+  }
+  // 결과
+  const pass = E.right / E.qs.length >= PASS_RATE;
+  view(`${topBar(t, "영어 단어 시험 결과")}
+    <div class="px-4 pb-8 text-center">
+      <div class="text-6xl mt-4 pop">${pass ? "🎉" : "💪"}</div>
+      <p class="text-3xl font-black mt-2">${E.right} / ${E.qs.length}</p>
+      <p class="font-bold mt-1 ${pass ? "text-emerald-700" : "text-rose-600"}">${pass ? "통과! 정말 잘했어요" : `${Math.ceil(E.qs.length * PASS_RATE)}개 이상 맞혀야 통과예요. 다시 해 봐요!`}</p>
+      ${E.wrong.length ? `<div class="bg-white rounded-2xl shadow-sm p-4 mt-5 text-left"><p class="font-bold text-sm mb-2">틀린 단어</p>${E.wrong.map(w => `<div class="flex justify-between py-1 text-sm"><b>${esc(w.en)}</b><span>${esc(w.ko)}</span></div>`).join("")}</div>` : ""}
+      ${pass ? `<button onclick="backHome()" class="w-full mt-6 bg-indigo-600 text-white font-black text-lg rounded-2xl py-4">홈으로</button>`
+        : `<button onclick="enRetry()" class="w-full mt-6 bg-indigo-600 text-white font-black text-lg rounded-2xl py-4">다시 외우고 시험 보기</button>`}
+    </div>`);
+}
+function enMove(d) { const n = E.i + d; if (n < 0 || n >= E.list.length) return; E.i = n; E.seen.add(n); renderEn(); }
+function enStartTest() {
+  const pool = E.all.length >= 8 ? E.all : E.list;
+  E.qs = shuffle(E.list).map(w => {
+    const dir = Math.random() < 0.6 ? "en2ko" : "ko2en";
+    const key = dir === "en2ko" ? "ko" : "en";
+    const others = shuffle(pool.filter(x => x.en !== w.en && x[key] !== w[key]));
+    const opts = [];
+    for (const o of others) { if (opts.length >= 3) break; if (!opts.includes(o[key])) opts.push(o[key]); }
+    const choices = shuffle([w[key], ...opts]);
+    return { w, dir, prompt: dir === "en2ko" ? w.en : w.ko, choices, ans: choices.indexOf(w[key]) };
+  });
+  E.qi = 0; E.right = 0; E.wrong = []; E.phase = "test"; E.tries++;
+  renderEn();
+}
+function enAnswer(i) {
+  const qz = E.qs[E.qi];
+  if (qz.done) return; qz.done = true;
+  const ok = i === qz.ans;
+  if (ok) E.right++; else E.wrong.push(qz.w);
+  document.querySelectorAll("#choices .choice").forEach(b => {
+    const k = Number(b.dataset.i);
+    if (k === qz.ans) b.className += " !bg-emerald-500 !text-white";
+    else if (k === i) b.className += " !bg-rose-500 !text-white";
+    b.disabled = true;
+  });
+  setTimeout(async () => {
+    E.qi++;
+    if (E.qi < E.qs.length) return renderEn();
+    E.phase = "result";
+    renderEn();
+    if (E.right / E.qs.length >= PASS_RATE) {
+      try {
+        await finishTask(E.t, { score: E.right, total: E.qs.length, secs: Math.round((Date.now() - E.t0) / 1000), detail: { wrong: E.wrong.map(w => w.en), tries: E.tries, book: E.t.spec.book } });
+      } catch (e) { fail(e); }
+    }
+  }, ok ? 450 : 1100);
+}
+function enRetry() { E.phase = "cards"; E.i = 0; E.seen = new Set([0]); renderEn(); }
+
+// ---------------- 수학: 연산 문제 (틀린 문제는 다시 풀어야 끝) ----------------
+let MA = null;
+function startMath(t) {
+  const s = t.spec || {};
+  const probs = SN_MATH.makeSet(s.kinds, s.count || 20);
+  if (!probs.length) return toast("문제를 만들지 못했어요. 아빠에게 말해 줘요.");
+  MA = { t, probs, queue: probs.map((_, i) => i), round: 1, first: {}, t0: Date.now(), cur: null, wrongNow: [] };
+  nextMath();
+}
+function nextMath() {
+  if (!MA.queue.length) {
+    if (MA.wrongNow.length) { MA.queue = MA.wrongNow; MA.wrongNow = []; MA.round++; return renderMathRound(); }
+    return mathDone();
+  }
+  MA.cur = MA.queue.shift();
+  renderMath();
+}
+function renderMathRound() {
+  view(`${topBar(MA.t, "수학 연산")}
+    <div class="px-4 pb-8 text-center pt-8">
+      <div class="text-5xl mb-3">🔁</div>
+      <p class="text-xl font-black">틀린 문제 ${MA.queue.length}개를 다시 풀어요</p>
+      <p class="text-sm text-slate-500 mt-1">다 맞혀야 수학 과제가 끝나요!</p>
+      <button onclick="nextMath()" class="w-full mt-6 bg-violet-600 text-white font-black text-lg rounded-2xl py-4">다시 풀기</button>
+    </div>`);
+}
+function mathInputs(p) {
+  const box = (id, ph, w = "w-full", mode = "numeric") => `<input id="${id}" inputmode="${mode}" autocomplete="off" placeholder="${ph}" class="${w} text-center text-3xl font-black border-2 border-slate-200 focus:border-violet-500 outline-none rounded-2xl py-3">`;
+  if (p.fmt === "divr") return `<div class="flex items-center gap-2"><span class="font-bold text-slate-500">몫</span>${box("mq", "", "flex-1")}<span class="font-bold text-slate-500">나머지</span>${box("mr", "", "flex-1")}</div>`;
+  if (p.fmt === "frac") return `<div class="flex items-center gap-3 justify-center">
+      <div class="w-24">${box("mw", "자연수", "w-full")}<p class="text-[11px] text-slate-400 mt-1">없으면 비워요</p></div>
+      <div class="w-28 flex flex-col items-center gap-1">${box("mn", "분자")}<div class="w-full h-1 bg-slate-700 rounded"></div>${box("md", "분모")}</div></div>`;
+  return box("mv", "", "w-full", p.fmt === "dec" ? "decimal" : "numeric");
+}
+function renderMath() {
+  const p = MA.probs[MA.cur], total = MA.probs.length;
+  const doneN = MA.round === 1 ? total - MA.queue.length - 1 : null;
+  view(`${topBar(MA.t, "수학 연산")}
+    <div class="px-4 pb-8">
+      ${MA.round === 1 ? `<div class="h-2 bg-slate-200 rounded-full mb-4"><div class="h-2 bg-violet-500 rounded-full" style="width:${Math.round(doneN / total * 100)}%"></div></div>
+        <p class="text-sm font-bold text-slate-500 mb-2">${doneN + 1} / ${total} · ${esc(SN_MATH.KINDS[p.kind].label)}</p>`
+        : `<p class="text-sm font-bold text-rose-600 mb-2">🔁 다시 풀기 · 남은 ${MA.queue.length + 1}개</p>`}
+      <div class="bg-white rounded-3xl shadow-sm p-6 text-center mb-4"><p class="text-4xl font-black break-keep leading-snug">${esc(p.q)}${/\?$/.test(p.q) ? "" : " ="}</p></div>
+      <div id="mIn">${mathInputs(p)}</div>
+      ${p.fmt === "frac" ? `<p class="text-xs text-slate-500 text-center mt-2">답이 자연수면 '자연수' 칸에만 써요. 약분 안 해도 같은 크기면 맞아요.</p>` : ""}
+      <div id="mFb" class="h-14 flex items-center justify-center font-black text-xl"></div>
+      <button id="mBtn" onclick="mathSubmit()" class="w-full bg-violet-600 text-white font-black text-lg rounded-2xl py-4">확인</button>
+    </div>`);
+  const f = document.querySelector("#mIn input");
+  if (f) f.focus();
+  document.querySelectorAll("#mIn input").forEach(el => el.addEventListener("keydown", e => { if (e.key === "Enter") mathSubmit(); }));
+}
+function mathSubmit() {
+  const p = MA.probs[MA.cur];
+  const v = id => ($(id) ? $(id).value : "");
+  if ($("mBtn").dataset.next) return nextMath();
+  const inp = p.fmt === "divr" ? { q: v("mq"), r: v("mr") } : p.fmt === "frac" ? { w: v("mw"), n: v("mn"), d: v("md") } : { v: v("mv") };
+  if (Object.values(inp).every(x => String(x).trim() === "")) return;
+  const ok = SN_MATH.check(p, inp);
+  if (!(MA.cur in MA.first)) MA.first[MA.cur] = ok;
+  if (ok) { $("mFb").innerHTML = `<span class="text-emerald-600 pop">⭕ 정답!</span>`; setTimeout(nextMath, 550); $("mBtn").disabled = true; return; }
+  MA.wrongNow.push(MA.cur);
+  $("mFb").innerHTML = `<span class="text-rose-600 pop">❌ 정답은 ${esc(SN_MATH.answerText(p))}</span>`;
+  $("mBtn").textContent = "다음"; $("mBtn").dataset.next = "1";
+}
+async function mathDone() {
+  const total = MA.probs.length, score = Object.values(MA.first).filter(Boolean).length;
+  const kinds = {};
+  MA.probs.forEach((p, i) => { const k = kinds[p.kind] || (kinds[p.kind] = [0, 0]); k[1]++; if (MA.first[i]) k[0]++; });
+  const secs = Math.round((Date.now() - MA.t0) / 1000);
+  view(`${topBar(MA.t, "수학 연산 결과")}
+    <div class="px-4 pb-8 text-center"><div class="text-6xl mt-4 pop">🏆</div>
+      <p class="text-3xl font-black mt-2">처음에 ${score} / ${total} 맞힘</p>
+      <p class="text-slate-500 font-bold mt-1">걸린 시간 ${Math.floor(secs / 60)}분 ${secs % 60}초 · 틀린 문제도 모두 다시 풀었어요!</p>
+      <div class="bg-white rounded-2xl shadow-sm p-4 mt-5 text-left text-sm">${Object.entries(kinds).map(([k, [r, n]]) => `<div class="flex justify-between py-1"><span>${esc(SN_MATH.KINDS[k].label)}</span><b>${r}/${n}</b></div>`).join("")}</div>
+      <button onclick="backHome()" class="w-full mt-6 bg-violet-600 text-white font-black text-lg rounded-2xl py-4">홈으로</button></div>`);
+  try { await finishTask(MA.t, { score, total, secs, detail: { kinds } }); } catch (e) { fail(e); }
+}
+
+// ---------------- 국어: 비문학 지문 읽고 4문제 ----------------
+let RD = null;
+function startRead(t) {
+  const s = t.spec || {};
+  const P = ((window.SN_READING || {})[s.grade] || [])[s.idx];
+  if (!P) return toast("지문을 찾지 못했어요. 아빠에게 말해 줘요.");
+  RD = { t, P, pick: {}, t0: Date.now(), graded: false };
+  renderRead();
+}
+function passageHtml(text) {
+  return esc(text).replace(/「([^」]+)」/g, "<u class=\"font-black\">$1</u>").split(/\n\s*\n/).map(p => `<p class="mb-3 indent-2">${p.replace(/\n/g, "<br>")}</p>`).join("");
+}
+function renderRead() {
+  const { P, pick, graded } = RD;
+  const qs = P.questions.map((qq, qi) => {
+    const right = qq.answer;
+    return `<div class="bg-white rounded-2xl shadow-sm p-4">
+      <p class="text-[11px] font-bold text-amber-700 mb-1">${qi + 1}번 · ${READ_TYPE[qq.type] || ""}</p>
+      <p class="font-bold mb-3 break-keep">${esc(qq.q).replace(/「([^」]+)」/g, "<u>$1</u>")}</p>
+      <div class="grid gap-2">${qq.choices.map((c, ci) => {
+        let cls = "bg-slate-50 border-2 border-slate-100";
+        if (!graded && pick[qi] === ci) cls = "bg-amber-50 border-2 border-amber-400";
+        if (graded && ci === right) cls = "bg-emerald-50 border-2 border-emerald-400";
+        else if (graded && pick[qi] === ci) cls = "bg-rose-50 border-2 border-rose-400";
+        return `<button ${graded ? "disabled" : `onclick="readPick(${qi},${ci})"`} class="${cls} rounded-xl px-3 py-2.5 text-left text-sm break-keep">${"①②③④"[ci]} ${esc(c)}</button>`;
+      }).join("")}</div>
+      ${graded ? `<p class="mt-3 text-sm ${pick[qi] === right ? "text-emerald-700" : "text-rose-700"} font-bold">${pick[qi] === right ? "⭕ 정답!" : `❌ 정답은 ${"①②③④"[right]}`}</p><p class="text-sm text-slate-600 mt-1 break-keep">💡 ${esc(qq.why)}</p>` : ""}
+    </div>`;
+  }).join("");
+  const allPicked = P.questions.every((_, i) => i in pick);
+  view(`${topBar(RD.t, "국어 독해")}
+    <div class="px-4 pb-8 space-y-4">
+      <div class="bg-white rounded-3xl shadow-sm p-5"><p class="text-[11px] font-bold text-amber-700">${esc(P.topic || "")}</p><h2 class="text-xl font-black mb-3 break-keep">${esc(P.title)}</h2>
+        <div class="passage text-[17px] leading-8 text-slate-800 break-keep">${passageHtml(P.text)}</div></div>
+      ${qs}
+      ${graded ? `<div class="text-center bg-amber-50 rounded-2xl p-4 font-black text-lg">${RD.score} / ${P.questions.length} 맞혔어요!</div>
+        <button onclick="backHome()" class="w-full bg-amber-500 text-white font-black text-lg rounded-2xl py-4">홈으로</button>`
+        : `<button onclick="readSubmit()" class="w-full ${allPicked ? "bg-amber-500 text-white" : "bg-slate-200 text-slate-500"} font-black text-lg rounded-2xl py-4">채점하기</button>`}
+    </div>`);
+}
+function readPick(qi, ci) { RD.pick[qi] = ci; const y = window.scrollY; renderRead(); window.scrollTo(0, y); }
+async function readSubmit() {
+  const { P, pick } = RD;
+  if (!P.questions.every((_, i) => i in pick)) return toast("모든 문제에 답을 골라 주세요.");
+  RD.graded = true;
+  const byType = {};
+  RD.score = P.questions.filter((qq, i) => { const ok = pick[i] === qq.answer; byType[qq.type] = ok ? 1 : 0; return ok; }).length;
+  const y = window.scrollY; renderRead(); window.scrollTo(0, y);
+  try { await finishTask(RD.t, { score: RD.score, total: P.questions.length, secs: Math.round((Date.now() - RD.t0) / 1000), detail: { grade: RD.t.spec.grade, idx: RD.t.spec.idx, byType } }); } catch (e) { fail(e); }
+}
+
+// =====================================================================
+// 아빠 화면
+// =====================================================================
+const PTABS = [["today", "📋 오늘"], ["cal", "📅 달력"], ["weak", "🔍 약한 곳"], ["set", "⚙️ 과제 설정"], ["words", "📚 단어장"], ["gift", "🎁 포인트·선물"], ["kids", "👧 아이 관리"]];
+async function openParent() {
+  const [kids, sets, tasks, pts, books, fam] = await Promise.all([
+    q(db.from("kids").select("*").order("sort", { ascending: true }), "아이"),
+    q(db.from("kid_settings").select("*"), "설정"),
+    q(db.from("tasks").select("*").gte("day", addDays(today(), -70)).order("day", { ascending: false }), "과제"),
+    q(db.from("points").select("*"), "포인트"),
+    q(db.from("wordbooks").select("*").order("id", { ascending: true }), "단어장"),
+    q(db.from("family_settings").select("*").eq("id", 1).maybeSingle(), "포인트 규칙"),
+  ]);
+  S.kids = (kids || []).sort((a, b) => (a.sort - b.sort) || (b.grade - a.grade));
+  S.settings = {}; (sets || []).forEach(s => { S.settings[s.kid_id] = s; });
+  S.tasks = tasks || []; S.points = pts || []; S.books = books || []; if (fam) S.fam = fam;
+  if (!S.pkid || !S.kids.find(k => k.id === S.pkid)) S.pkid = S.kids[0] ? S.kids[0].id : null;
+  await Promise.all(S.kids.map(photoUrl));
+  renderParent();
+}
+function kidPicker() {
+  return `<div class="flex gap-2 overflow-x-auto pb-1 mb-3">${S.kids.map(k => `<button onclick="S.pkid=${k.id};renderParent()" class="shrink-0 flex items-center gap-2 pl-1 pr-3 py-1 rounded-full ${S.pkid === k.id ? "bg-indigo-600 text-white" : "bg-white"} shadow-sm font-bold text-sm">
+    ${avatar(k, S.photoUrls[k.photo] || "", "w-8 h-8", "text-sm")}${esc(k.name)}</button>`).join("")}</div>`;
+}
+function renderParent() {
+  const tabs = PTABS.map(([k, l]) => `<button onclick="S.ptab='${k}';renderParent()" class="shrink-0 px-3 py-2 rounded-xl text-sm font-bold ${S.ptab === k ? "bg-slate-900 text-white" : "bg-white text-slate-600"}">${l}</button>`).join("");
+  let body = "";
+  if (!S.kids.length && S.ptab !== "kids" && S.ptab !== "words" && S.ptab !== "gift") body = `<div class="bg-white rounded-2xl p-6 text-center"><p class="font-bold mb-3">먼저 아이를 등록해 주세요.</p><button onclick="S.ptab='kids';renderParent()" class="bg-indigo-600 text-white font-bold rounded-xl px-5 py-2.5">👧 아이 관리로 가기</button></div>`;
+  else body = ({ today: pToday, cal: pCal, weak: pWeak, set: pSet, words: pWords, gift: pGift, kids: pKids }[S.ptab] || pToday)();
+  view(`<div class="safe-b">
+    <div class="bg-slate-900 text-white px-5 pt-7 pb-5"><div class="flex items-center justify-between"><div><p class="text-slate-400 text-xs font-bold">${md(today())} (${wkOf(today())})</p><h1 class="text-xl font-black">👨 아빠 화면</h1></div>
+      <div class="flex gap-3 text-xs"><button onclick="openParent()" class="underline text-slate-300">새로고침</button><button onclick="logout()" class="underline text-slate-300">로그아웃</button></div></div></div>
+    <div class="flex gap-1.5 overflow-x-auto px-3 py-3 sticky top-0 bg-slate-100 z-10">${tabs}</div>
+    <div class="px-3 pb-10" id="pBody">${body}</div></div>`);
+}
+const statusCell = t => {
+  if (!t) return `<span class="text-slate-300">—</span>`;
+  if (t.status === "done") return `<span class="text-emerald-700 font-black">✅ ${t.score ?? ""}${t.total ? "/" + t.total : ""}</span>`;
+  if (t.status === "late") return `<span class="text-amber-700 font-bold">🐢 ${t.score ?? ""}${t.total ? "/" + t.total : ""}</span>`;
+  return `<span class="text-rose-500 font-bold">⏳ 아직</span>`;
+};
+function pToday() {
+  const d0 = today();
+  return `<div class="space-y-3">${S.kids.map(k => {
+    const ts = S.tasks.filter(t => t.kid_id === k.id);
+    const tt = SUBJ_ORDER.map(s => ts.find(t => t.day === d0 && t.subject === s));
+    const lateN = ts.filter(t => t.day < d0 && t.status === "todo").length;
+    const tp = num(S.points.filter(p => p.kid_id === k.id && p.day === d0 && num(p.amount) > 0).reduce((a, p) => a + num(p.amount), 0));
+    const secs = ts.filter(t => t.day === d0 && t.secs).reduce((a, t) => a + t.secs, 0);
+    return `<div class="bg-white rounded-2xl shadow-sm p-4">
+      <div class="flex items-center gap-3 mb-3">${avatar(k, S.photoUrls[k.photo] || "", "w-11 h-11")}
+        <div class="flex-1"><p class="font-black">${esc(k.name)} <span class="text-xs text-slate-500">초${k.grade}</span></p>
+        <p class="text-xs text-slate-500">오늘 +${tp}P · 누적 ${totalPoints(k.id)}P${secs ? ` · 공부 ${Math.round(secs / 60)}분` : ""} · 연속 🔥${streakOf(ts)}일</p></div>
+        ${lateN ? `<span class="text-xs font-bold bg-rose-100 text-rose-700 rounded-lg px-2 py-1">밀린 ${lateN}</span>` : ""}</div>
+      <div class="grid grid-cols-3 gap-2 text-center text-sm">${SUBJ_ORDER.map((s, i) => `<div class="bg-slate-50 rounded-xl py-2"><p class="text-xs text-slate-500">${SUBJ[s].icon} ${SUBJ[s].name}</p><p>${statusCell(tt[i])}</p></div>`).join("")}</div>
+    </div>`;
+  }).join("")}
+  <p class="text-xs text-slate-500 px-1">과제는 아이가 앱을 그날 처음 열 때 설정대로 만들어져요. (안 연 날도 이틀 전까지는 밀린 과제로 생겨요)</p></div>`;
+}
+function pCal() {
+  const k = S.kids.find(x => x.id === S.pkid); if (!k) return kidPicker();
+  const ts = S.tasks.filter(t => t.kid_id === k.id);
+  const rest = String((S.settings[k.id] || {}).rest_days || "");
+  const start = kstDateOf(k.created_at);
+  const d0 = today(), first = addDays(d0, -(28 + (new Date(d0 + "T00:00:00Z").getUTCDay() + 6) % 7));   // 5주 전 월요일부터
+  let cells = "";
+  for (let d = first; d <= d0; d = addDays(d, 1)) {
+    const dt = ts.filter(t => t.day === d), done = dt.filter(t => t.status === "done").length, late = dt.filter(t => t.status === "late").length;
+    let cls = "bg-white text-slate-300", lab = "";
+    if (d < start) cls = "bg-transparent text-slate-300";
+    else if (rest.includes(wkOf(d)) && !dt.length) { cls = "bg-slate-200 text-slate-500"; lab = "쉼"; }
+    else if (!dt.length) { cls = d === d0 ? "bg-white text-slate-400" : "bg-rose-100 text-rose-600"; lab = d === d0 ? "" : "안 함"; }
+    else if (done === dt.length) { cls = "bg-emerald-500 text-white"; lab = "완료"; }
+    else if (done + late === dt.length) { cls = "bg-amber-300 text-amber-900"; lab = "늦게"; }
+    else if (done + late) { cls = "bg-amber-100 text-amber-800"; lab = `${done + late}/${dt.length}`; }
+    else { cls = d === d0 ? "bg-white text-slate-500" : "bg-rose-200 text-rose-700"; lab = d === d0 ? "진행중" : `0/${dt.length}`; }
+    cells += `<div class="${cls} rounded-lg aspect-square flex flex-col items-center justify-center text-[11px] font-bold ${d === d0 ? "ring-2 ring-indigo-500" : ""}"><span>${Number(d.slice(8))}</span><span class="text-[9px]">${lab}</span></div>`;
+  }
+  return `${kidPicker()}<div class="bg-white rounded-2xl shadow-sm p-4">
+    <p class="font-black mb-1">${esc(k.name)} · 최근 5주</p><p class="text-xs text-slate-500 mb-3">연속 🔥${streakOf(ts)}일 · 초록 = 제날 다 함, 노랑 = 늦게/일부, 빨강 = 안 함</p>
+    <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-slate-400 mb-1">${"월화수목금토일".split("").map(x => `<span>${x}</span>`).join("")}</div>
+    <div class="grid grid-cols-7 gap-1">${cells}</div></div>`;
+}
+function pWeak() {
+  const k = S.kids.find(x => x.id === S.pkid); if (!k) return kidPicker();
+  const since = addDays(today(), -30);
+  const ts = S.tasks.filter(t => t.kid_id === k.id && t.day >= since && t.status !== "todo");
+  const wrongW = {};
+  ts.filter(t => t.subject === "en").forEach(t => ((t.detail || {}).wrong || []).forEach(w => { wrongW[w] = (wrongW[w] || 0) + 1; }));
+  const ww = Object.entries(wrongW).sort((a, b) => b[1] - a[1]).slice(0, 15);
+  const mk = {};
+  ts.filter(t => t.subject === "math").forEach(t => Object.entries((t.detail || {}).kinds || {}).forEach(([kk, [r, n]]) => { const m = mk[kk] || (mk[kk] = [0, 0]); m[0] += r; m[1] += n; }));
+  const mm = Object.entries(mk).map(([kk, [r, n]]) => [kk, r, n, n ? r / n : 0]).sort((a, b) => a[3] - b[3]);
+  const rt = {};
+  ts.filter(t => t.subject === "read").forEach(t => Object.entries((t.detail || {}).byType || {}).forEach(([ty, v]) => { const m = rt[ty] || (rt[ty] = [0, 0]); m[0] += v; m[1] += 1; }));
+  const bar = (r, n) => { const p = n ? Math.round(r / n * 100) : 0; return `<div class="flex items-center gap-2"><div class="flex-1 h-2 bg-slate-100 rounded-full"><div class="h-2 rounded-full ${p < 70 ? "bg-rose-500" : p < 90 ? "bg-amber-400" : "bg-emerald-500"}" style="width:${p}%"></div></div><b class="w-20 text-right text-xs">${p}% (${r}/${n})</b></div>`; };
+  return `${kidPicker()}<div class="space-y-3">
+    <div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">🔤 자주 틀린 영단어 (30일)</p>${ww.length ? ww.map(([w, n]) => `<div class="flex justify-between text-sm py-1"><b>${esc(w)}</b><span class="text-rose-600 font-bold">${n}번</span></div>`).join("") : `<p class="text-sm text-slate-400">아직 틀린 단어가 없어요.</p>`}</div>
+    <div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">🔢 연산 종류별 처음 정답률</p>${mm.length ? mm.map(([kk, r, n]) => `<div class="text-sm py-1"><p class="mb-1">${esc((SN_MATH.KINDS[kk] || {}).label || kk)}</p>${bar(r, n)}</div>`).join("") : `<p class="text-sm text-slate-400">아직 기록이 없어요.</p>`}</div>
+    <div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">📖 독해 유형별 정답률</p>${Object.keys(rt).length ? Object.keys(READ_TYPE).filter(ty => rt[ty]).map(ty => `<div class="text-sm py-1"><p class="mb-1">${READ_TYPE[ty]}</p>${bar(rt[ty][0], rt[ty][1])}</div>`).join("") : `<p class="text-sm text-slate-400">아직 기록이 없어요.</p>`}</div>
+  </div>`;
+}
+function pSet() {
+  const k = S.kids.find(x => x.id === S.pkid); if (!k) return kidPicker();
+  const st = S.settings[k.id] || {};
+  const books = builtinBooks().concat(S.books.map(b => ({ key: "book:" + b.id, name: b.name })));
+  const kinds = st.math_kinds || [];
+  const byG = {}; Object.entries(SN_MATH.KINDS).forEach(([kk, v]) => (byG[v.grade] = byG[v.grade] || []).push([kk, v]));
+  const rest = String(st.rest_days || "");
+  return `${kidPicker()}<div class="bg-white rounded-2xl shadow-sm p-4 space-y-5 text-sm">
+    <div><p class="font-black text-base mb-2">🔤 영어</p>
+      <label class="block text-slate-600 mb-1">단어장</label>
+      <select id="sBook" class="w-full border rounded-xl px-3 py-2.5 mb-2"><option value="">영어 과제 안 함</option>${books.map(b => `<option value="${esc(b.key)}" ${st.en_book === b.key ? "selected" : ""}>${esc(b.name)}${b.size ? ` (${b.size}개)` : ""}</option>`).join("")}</select>
+      <label class="block text-slate-600 mb-1">하루에 외울 단어 수</label>
+      <input id="sPer" type="number" min="1" max="50" value="${st.en_per_day || 10}" class="w-28 border rounded-xl px-3 py-2.5">
+      <p class="text-xs text-slate-500 mt-1">다음 날은 이어서 나가요. 단어장을 바꾸면 1번부터 시작해요.</p></div>
+    <div><p class="font-black text-base mb-2">🔢 수학 연산</p>
+      ${[3, 4, 6].map(g => `<p class="text-xs font-bold text-slate-500 mt-2 mb-1">초${g} 수준 ${String(k.grade) === String(g) || contentGrade(k.grade) === String(g) ? "· 이 아이 학년" : ""}</p>
+        <div class="grid gap-1">${(byG[g] || []).map(([kk, v]) => `<label class="flex items-center gap-2"><input type="checkbox" class="sKind w-5 h-5" value="${kk}" ${kinds.includes(kk) ? "checked" : ""}>${esc(v.label)}</label>`).join("")}</div>`).join("")}
+      <label class="block text-slate-600 mb-1 mt-3">하루 문제 수</label>
+      <input id="sCnt" type="number" min="5" max="60" value="${st.math_count || 20}" class="w-28 border rounded-xl px-3 py-2.5"></div>
+    <div><p class="font-black text-base mb-2">📖 국어 독해</p>
+      <label class="flex items-center gap-2"><input id="sRead" type="checkbox" class="w-5 h-5" ${st.read_on !== false ? "checked" : ""}>하루 지문 1편 (초${contentGrade(k.grade)} 수준 ${((window.SN_READING || {})[contentGrade(k.grade)] || []).length}편을 차례로)</label></div>
+    <div><p class="font-black text-base mb-2">😴 쉬는 요일</p>
+      <div class="flex gap-1.5">${"월화수목금토일".split("").map(w => `<label class="flex flex-col items-center"><input type="checkbox" class="sRest w-5 h-5" value="${w}" ${rest.includes(w) ? "checked" : ""}><span>${w}</span></label>`).join("")}</div></div>
+    <button onclick="saveSettings(${k.id})" class="w-full bg-indigo-600 text-white font-black rounded-xl py-3">💾 저장</button>
+    <button onclick="resetToday(${k.id})" class="w-full bg-slate-100 font-bold rounded-xl py-2.5">🔄 오늘 아직 안 한 과제를 새 설정으로 다시 만들기</button>
+  </div>`;
+}
+async function saveSettings(kidId) {
+  try {
+    const row = {
+      kid_id: kidId, en_book: $("sBook").value, en_per_day: Math.max(1, Number($("sPer").value) || 10),
+      math_kinds: [...document.querySelectorAll(".sKind:checked")].map(x => x.value), math_count: Math.max(5, Number($("sCnt").value) || 20),
+      read_on: $("sRead").checked, rest_days: [...document.querySelectorAll(".sRest:checked")].map(x => x.value).join(","), updated_at: new Date().toISOString(),
+    };
+    await q(db.from("kid_settings").upsert(row, { onConflict: "kid_id" }), "설정 저장");
+    S.settings[kidId] = row; toast("💾 저장했어요. 내일 과제부터 이 설정으로 나가요.");
+  } catch (e) { fail(e); }
+}
+async function resetToday(kidId) {
+  if (!confirm("오늘 아직 안 한 과제를 지우고, 아이가 앱을 열 때 새 설정으로 다시 만들까요?")) return;
+  try {
+    await q(db.from("tasks").delete().eq("kid_id", kidId).eq("day", today()).eq("status", "todo"), "과제 지우기");
+    toast("오늘 안 한 과제를 지웠어요. 아이가 앱을 다시 열면 새로 생겨요."); await openParent();
+  } catch (e) { fail(e); }
+}
+function pWords() {
+  return `<div class="space-y-3">
+    <div class="bg-white rounded-2xl shadow-sm p-4 text-sm">
+      <p class="font-black text-base mb-1">📤 단어장 올리기 (CSV)</p>
+      <p class="text-xs text-slate-500 mb-3">첫 줄에 <b>영어단어</b>, <b>뜻</b> 이름이 있는 CSV면 그 칸을 써요. 없으면 첫째 칸 = 영어, 둘째 칸 = 뜻으로 읽어요. (보카 CSV도 돼요)</p>
+      <input id="wName" placeholder="단어장 이름 (예: 겨울방학 단어)" class="w-full border rounded-xl px-3 py-2.5 mb-2">
+      <input id="wFile" type="file" accept=".csv,text/csv" class="w-full mb-2">
+      <button onclick="uploadBook()" class="w-full bg-indigo-600 text-white font-black rounded-xl py-3">올리기</button>
+    </div>
+    <div class="bg-white rounded-2xl shadow-sm p-4 text-sm"><p class="font-black text-base mb-2">📚 단어장 목록</p>
+      ${builtinBooks().map(b => `<div class="flex justify-between py-2 border-b border-slate-100"><span>${esc(b.name)}</span><span class="text-slate-500">${b.size}개 · 기본</span></div>`).join("")}
+      ${S.books.map(b => `<div class="flex justify-between items-center py-2 border-b border-slate-100"><span>${esc(b.name)}</span><button onclick="deleteBook(${b.id})" class="text-rose-600 text-xs font-bold">삭제</button></div>`).join("")}
+    </div></div>`;
+}
+function parseCsv(text) {
+  text = text.replace(/^﻿/, "");
+  const rows = []; let row = [], cur = "", inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else inQ = false; } else cur += c; continue; }
+    if (c === '"') inQ = true; else if (c === ",") { row.push(cur); cur = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cur); rows.push(row); row = []; cur = ""; }
+    else cur += c;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(x => String(x).trim()));
+}
+function csvToWords(text) {
+  const rows = parseCsv(text);
+  if (!rows.length) return [];
+  const h = rows[0].map(x => String(x).trim().toLowerCase());
+  let ei = h.findIndex(x => /영어|단어|word|english/.test(x) && !/번호|no/.test(x)), ki = h.findIndex(x => /뜻|의미|meaning|korean|한글/.test(x) && !/발음/.test(x));
+  let body = rows.slice(1);
+  if (ei < 0 || ki < 0) { ei = 0; ki = 1; body = /[a-z]/i.test(rows[0][0] || "") && !/영어|단어|word/i.test(rows[0][0]) ? rows : rows.slice(1); }
+  return body.map(r => ({ en: String(r[ei] || "").trim(), ko: String(r[ki] || "").trim() })).filter(w => w.en && w.ko);
+}
+async function uploadBook() {
+  const name = $("wName").value.trim(), f = $("wFile").files[0];
+  if (!name || !f) return toast("단어장 이름과 파일을 골라 주세요.");
+  if (S.books.some(b => b.name === name)) return toast("같은 이름의 단어장이 있어요.");
+  try {
+    const words = csvToWords(await f.text());
+    if (!words.length) return toast("단어를 찾지 못했어요. 파일을 확인해 주세요.");
+    await q(db.from("wordbooks").insert({ name }), "단어장 만들기");
+    const b = (await q(db.from("wordbooks").select("*").eq("name", name), "단어장"))[0];
+    for (let i = 0; i < words.length; i += 500) {
+      await q(db.from("words").insert(words.slice(i, i + 500).map((w, j) => ({ book_id: b.id, no: i + j + 1, en: w.en, ko: w.ko }))), "단어 저장");
+    }
+    toast(`📚 '${name}' ${words.length}개를 올렸어요.`); await openParent();
+  } catch (e) { fail(e); }
+}
+async function deleteBook(id) {
+  const b = S.books.find(x => x.id === id);
+  if (!confirm(`'${b ? b.name : ""}' 단어장을 지울까요? (이 단어장을 쓰던 아이는 영어 과제가 멈춰요)`)) return;
+  try { await q(db.from("wordbooks").delete().eq("id", id), "단어장 지우기"); toast("지웠어요."); await openParent(); } catch (e) { fail(e); }
+}
+function pGift() {
+  const f = S.fam, goal = num(f.goal) || 50;
+  return `<div class="space-y-3">
+    ${S.kids.map(k => { const tot = totalPoints(k.id); return `<div class="bg-white rounded-2xl shadow-sm p-4">
+      <div class="flex items-center gap-3">${avatar(k, S.photoUrls[k.photo] || "", "w-11 h-11")}<div class="flex-1"><p class="font-black">${esc(k.name)}</p><p class="text-sm"><b class="text-indigo-700 text-lg">${tot}P</b> / 목표 ${goal}P</p></div>
+        <button onclick="giveGift(${k.id})" class="text-sm font-bold rounded-xl px-3 py-2 ${tot >= goal ? "bg-pink-500 text-white" : "bg-slate-100 text-slate-500"}">🎁 선물 주기</button></div>
+      <div class="h-2 bg-slate-100 rounded-full mt-3"><div class="h-2 bg-gradient-to-r from-amber-400 to-pink-500 rounded-full" style="width:${Math.min(100, Math.round(tot / goal * 100))}%"></div></div>
+      <div class="flex gap-2 mt-3"><input id="gAmt${k.id}" type="number" step="0.5" placeholder="P" class="w-20 border rounded-xl px-2 py-2 text-sm"><input id="gWhy${k.id}" placeholder="이유 (예: 심부름 칭찬)" class="flex-1 border rounded-xl px-3 py-2 text-sm"><button onclick="givePoint(${k.id})" class="bg-indigo-600 text-white text-sm font-bold rounded-xl px-3">주기</button></div>
+      <details class="mt-3 text-sm"><summary class="cursor-pointer text-slate-500 font-bold">포인트 내역</summary><div class="mt-2 divide-y divide-slate-100">${S.points.filter(p => p.kid_id === k.id).sort((a, b) => String(b.created_at || b.day).localeCompare(String(a.created_at || a.day))).slice(0, 40).map(p => `<div class="flex items-center gap-2 py-1.5"><span class="text-slate-500 w-10">${md(p.day)}</span><span class="flex-1">${esc(p.reason)}</span><b class="${num(p.amount) < 0 ? "text-rose-600" : "text-emerald-700"}">${num(p.amount) > 0 ? "+" : ""}${num(p.amount)}</b><button onclick="delPoint(${p.id})" class="text-xs text-slate-400">✕</button></div>`).join("") || `<p class="text-slate-400 py-2">아직 없어요.</p>`}</div></details>
+    </div>`; }).join("")}
+    <div class="bg-white rounded-2xl shadow-sm p-4 text-sm space-y-2"><p class="font-black text-base">⚙️ 포인트 규칙</p>
+      <label class="flex items-center justify-between">과목 하나 끝낼 때 <input id="fSub" type="number" step="0.5" value="${num(f.pt_subject)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
+      <label class="flex items-center justify-between">그날 과제 모두 끝내면 보너스 <input id="fBon" type="number" step="0.5" value="${num(f.pt_bonus)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
+      <label class="flex items-center justify-between">선물 목표 포인트 <input id="fGoal" type="number" value="${goal}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
+      <input id="fNote" value="${esc(f.gift_note || "")}" placeholder="선물 안내 (예: 원하는 책 한 권 또는 1만 원 이하 선물)" class="w-full border rounded-xl px-3 py-2">
+      <button onclick="saveFam()" class="w-full bg-indigo-600 text-white font-black rounded-xl py-3">💾 저장</button>
+      <p class="text-xs text-slate-500">늦게 한 과제는 포인트가 없어요. 한 과목·한 날짜 포인트는 한 번만 받아요.</p></div>
+  </div>`;
+}
+async function saveFam() {
+  try {
+    const row = { pt_subject: num($("fSub").value), pt_bonus: num($("fBon").value), goal: Math.max(1, num($("fGoal").value)), gift_note: $("fNote").value.trim() };
+    await q(db.from("family_settings").update(row).eq("id", 1), "포인트 규칙 저장");
+    Object.assign(S.fam, row); toast("💾 저장했어요."); renderParent();
+  } catch (e) { fail(e); }
+}
+async function addParentPoint(kidId, amount, reason) {
+  const stamp = kstNow().toISOString().slice(11, 19);
+  await q(db.from("points").insert({ kid_id: kidId, day: today(), reason: `${reason} (${stamp})`, amount }), "포인트 저장");
+}
+async function giveGift(kidId) {
+  const k = S.kids.find(x => x.id === kidId), goal = num(S.fam.goal) || 50, tot = totalPoints(kidId);
+  if (tot < goal && !confirm(`${k.name}는 아직 ${tot}P예요. 그래도 선물을 주고 ${goal}P를 뺄까요?`)) return;
+  if (tot >= goal && !confirm(`${k.name}에게 선물을 주고 ${goal}P를 뺄까요?`)) return;
+  try { await addParentPoint(kidId, -goal, `선물 지급 −${goal}P${S.fam.gift_note ? " · " + S.fam.gift_note : ""}`); toast("🎁 선물 기록을 남겼어요!"); await openParent(); } catch (e) { fail(e); }
+}
+async function givePoint(kidId) {
+  const amt = num($("gAmt" + kidId).value), why = $("gWhy" + kidId).value.trim();
+  if (!amt || !why) return toast("포인트와 이유를 넣어 주세요.");
+  try { await addParentPoint(kidId, amt, `아빠가 줌: ${why}`); toast("💎 줬어요!"); await openParent(); } catch (e) { fail(e); }
+}
+async function delPoint(id) {
+  if (!confirm("이 포인트 기록을 지울까요?")) return;
+  try { await q(db.from("points").delete().eq("id", id), "포인트 지우기"); await openParent(); } catch (e) { fail(e); }
+}
+function pKids() {
+  return `<div class="space-y-3">
+    ${S.kids.map(k => `<div class="bg-white rounded-2xl shadow-sm p-4 text-sm">
+      <div class="flex items-center gap-3 mb-3">${avatar(k, S.photoUrls[k.photo] || "", "w-16 h-16", "text-2xl")}
+        <div class="flex-1"><p class="font-black text-lg">${esc(k.name)}</p><p class="text-slate-500">아이디 <b>${esc(k.login_id)}</b></p></div></div>
+      <label class="block bg-slate-100 rounded-xl py-2.5 text-center font-bold cursor-pointer mb-2">📷 사진 바꾸기<input type="file" accept="image/*" class="hidden" onchange="changePhoto(${k.id}, this)"></label>
+      <div class="flex gap-2 mb-2"><select id="kG${k.id}" class="flex-1 border rounded-xl px-3 py-2">${[1, 2, 3, 4, 5, 6].map(g => `<option value="${g}" ${Number(k.grade) === g ? "selected" : ""}>초${g}</option>`).join("")}</select>
+        <button onclick="saveGrade(${k.id})" class="bg-slate-900 text-white font-bold rounded-xl px-4">학년 저장</button></div>
+      <div class="flex gap-2"><input id="kP${k.id}" type="password" inputmode="numeric" maxlength="4" placeholder="새 비밀번호 4자리" class="flex-1 border rounded-xl px-3 py-2">
+        <button onclick="resetPin(${k.id})" class="bg-slate-900 text-white font-bold rounded-xl px-4">비밀번호 바꾸기</button></div>
+    </div>`).join("")}
+    <div class="bg-white rounded-2xl shadow-sm p-4 text-sm space-y-2"><p class="font-black text-base">➕ 아이 등록</p>
+      <input id="nName" placeholder="이름" class="w-full border rounded-xl px-3 py-2.5">
+      <select id="nGrade" class="w-full border rounded-xl px-3 py-2.5">${[1, 2, 3, 4, 5, 6].map(g => `<option value="${g}">초${g}</option>`).join("")}</select>
+      <input id="nId" placeholder="아이디 (영어 소문자·숫자 3자 이상)" autocapitalize="off" class="w-full border rounded-xl px-3 py-2.5">
+      <input id="nPin" type="password" inputmode="numeric" maxlength="4" placeholder="비밀번호 숫자 4자리" class="w-full border rounded-xl px-3 py-2.5">
+      <button onclick="addKid()" class="w-full bg-indigo-600 text-white font-black rounded-xl py-3">등록하기</button>
+      <p class="text-xs text-slate-500">아이 폰에서는 이 아이디와 비밀번호로 한 번만 들어가면 계속 로그인돼 있어요.</p></div>
+  </div>`;
+}
+async function addKid() {
+  const name = $("nName").value.trim(), grade = Number($("nGrade").value), id = $("nId").value.trim().toLowerCase(), pin = $("nPin").value.trim();
+  if (!name || !/^[a-z0-9]{3,20}$/.test(id) || !/^\d{4}$/.test(pin)) return toast("이름, 아이디(영어 소문자·숫자 3자 이상), 숫자 4자리 비밀번호를 넣어 주세요.", 3500);
+  if (S.kids.some(k => k.login_id === id)) return toast("같은 아이디가 있어요.");
+  try {
+    const C = window.SN_CONFIG;
+    const tmp = window.supabase.createClient(C.url, C.key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: "sn-tmp" } });
+    const { data, error } = await tmp.auth.signUp({ email: kidEmail(id), password: kidPw(pin) });
+    if (error) throw new Error("아이 계정 만들기: " + error.message);
+    if (!data.session) toast("⚠️ Supabase에서 'Confirm email'을 꺼야 아이가 로그인할 수 있어요.", 5000);
+    const uid = data.user && data.user.id;
+    await q(db.from("kids").insert({ name, grade, login_id: id, auth_uid: uid, sort: S.kids.length }), "아이 등록");
+    const kid = (await q(db.from("kids").select("*").eq("login_id", id), "아이"))[0];
+    const g = contentGrade(grade);
+    await q(db.from("kid_settings").upsert({ kid_id: kid.id, en_book: (window.SN_WORDS || {})[g] ? "builtin:" + g : "", en_per_day: 10, math_kinds: SN_MATH.DEFAULT_KINDS[g] || [], math_count: 20, read_on: true, rest_days: "" }, { onConflict: "kid_id" }), "기본 설정");
+    toast(`👧 ${name} 등록 완료! 아이디 ${id}`); await openParent();
+  } catch (e) { fail(e); }
+}
+async function saveGrade(kidId) {
+  try { await q(db.from("kids").update({ grade: Number($("kG" + kidId).value) }).eq("id", kidId), "학년 저장"); toast("저장했어요. 과제 설정에서 단어장·연산도 확인해 주세요."); await openParent(); } catch (e) { fail(e); }
+}
+async function resetPin(kidId) {
+  const pin = $("kP" + kidId).value.trim();
+  if (!/^\d{4}$/.test(pin)) return toast("숫자 4자리를 넣어 주세요.");
+  try { await q(db.rpc("set_kid_password", { p_kid: kidId, p_pw: kidPw(pin) }), "비밀번호 바꾸기"); toast("🔑 비밀번호를 바꿨어요."); $("kP" + kidId).value = ""; } catch (e) { fail(e); }
+}
+// 사진: 폰 사진첩에서 골라 400px로 줄여 비공개 저장소에 올림
+async function changePhoto(kidId, input) {
+  const f = input.files && input.files[0]; if (!f) return;
+  try {
+    const blob = await shrinkImage(f, 400);
+    const path = `kid-${kidId}-${Date.now()}.jpg`;
+    await q(db.storage.from("photos").upload(path, blob, { contentType: "image/jpeg", upsert: true }), "사진 올리기");
+    const old = (S.kids.find(k => k.id === kidId) || {}).photo;
+    await q(db.from("kids").update({ photo: path }).eq("id", kidId), "사진 저장");
+    if (old) { try { await db.storage.from("photos").remove([old]); } catch (e) {} }
+    toast("📷 사진을 바꿨어요."); await openParent();
+  } catch (e) { fail(e); }
+}
+function shrinkImage(file, max) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      const side = Math.min(img.width, img.height);   // 가운데를 정사각형으로
+      c.width = c.height = Math.round(side * s);
+      c.getContext("2d").drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => (b ? res(b) : rej(new Error("사진을 줄이지 못했어요"))), "image/jpeg", 0.85);
+    };
+    img.onerror = () => rej(new Error("사진을 열지 못했어요"));
+    img.src = url;
+  });
+}
+
+// =====================================================================
+if ("serviceWorker" in navigator && /^https:|^http:\/\/localhost/.test(location.href) && !window.SN_NO_SW) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+boot();
+</script>
+</body>
+</html>
