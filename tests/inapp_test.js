@@ -15,7 +15,7 @@ const CASES = [
   ["그냥 사파리 (아이폰)", IOS.replace("Mobile/15E148", "Version/17.5 Mobile/15E148 Safari/604.1"), null, /우리집 공부방/],
 ];
 (async () => {
-  const browser = await chromium.launch(); let fails = 0;
+  const browser = await chromium.launch({ args: ["--mute-audio"] }); let fails = 0;
   const ok = (c, m) => { console.log((c ? "✅ " : "❌ ") + m); if (!c) fails++; };
   for (const [name, ua, ext, screen] of CASES) {
     const ctx = await browser.newContext({ userAgent: ua, viewport: { width: 390, height: 844 } });

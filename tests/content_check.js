@@ -21,12 +21,14 @@ if (fs.existsSync(path.join(ROOT, "content/words.js"))) {
 } else counts.push("단어 파일 아직 없음");
 if (fs.existsSync(path.join(ROOT, "content/reading.js"))) {
   require(path.join(ROOT, "content/reading.js"));
+  for (const extra of ["content/reading_more3.js", "content/reading_more4.js"]) if (fs.existsSync(path.join(ROOT, extra))) require(path.join(ROOT, extra));
   const R = window.SN_READING || {};
-  const ids = new Set();
+  const ids = new Set(), titles = new Map();
   for (const g of ["3", "4", "5", "6"]) {
     ok(Array.isArray(R[g]) && R[g].length >= 1, `지문 초${g}`);
     (R[g] || []).forEach(p => {
       ok(!ids.has(p.id), "지문 id 중복 " + p.id); ids.add(p.id);
+      ok(!titles.has(p.title), `지문 제목 중복 '${p.title}' (${titles.get(p.title)}·${p.id})`); titles.set(p.title, p.id);
       ok(p.title && p.text && p.text.length > 100, "지문 내용 " + p.id);
       ok(Array.isArray(p.questions) && p.questions.length === 4, "문제 4개 " + p.id);
       (p.questions || []).forEach((q, i) => {

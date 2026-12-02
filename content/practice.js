@@ -220,6 +220,7 @@ function spellTapQ(Q, k, tapFn) {
 }
 
 // ---------------- 💪 더 풀기 메뉴 ----------------
+const PX_BLOCK = 10, PX_NEED = 8;
 let PX = null;
 const FRAC_KINDS = () => Object.keys(SN_MATH.KINDS).filter(k => /분수|약분/.test(SN_MATH.KINDS[k].label));
 function myKindsDefault() {
@@ -240,7 +241,7 @@ async function openMore() {
       <span class="text-xs font-bold bg-white rounded-full px-3 py-1.5 shadow-sm">🎁 오늘 추가 ${extraToday()}/${extraCap()}P</span>
     </div>
     <div class="px-4 pb-8 space-y-3">
-      <p class="text-sm text-slate-600">문제를 <b>10개 맞힐 때마다 +1P</b> (하루 ${extraCap()}P까지) · 틀린 문제는 📒 오답노트에 모여요</p>
+      <p class="text-sm text-slate-600"><b>10문제 중 8개 이상 맞히면 +1P</b> (오답노트와 합쳐 하루 ${extraCap()}P까지) · 틀린 문제는 📒 오답노트에 모여요</p>
       <button id="pxEnBtn" onclick="pxStart('en')" class="w-full text-left rounded-3xl p-4 text-white shadow-md bg-gradient-to-br from-sky-400 to-blue-600 flex items-center gap-3 active:scale-[.98] transition">
         <div class="text-4xl">🔤</div><div class="flex-1"><p class="font-black text-xl">영어 문제 풀기</p><p class="text-xs text-white/90">뜻 고르기 · 영어 고르기 · 듣고 고르기</p></div><span class="text-2xl">›</span></button>
       <div class="rounded-3xl p-4 text-white shadow-md bg-gradient-to-br from-violet-400 to-fuchsia-600">
@@ -312,9 +313,10 @@ function pxRender() {
   const status = note
     ? `<div class="h-2 bg-slate-200 rounded-full mb-2"><div class="h-2 bg-rose-500 rounded-full" style="width:${Math.round(PX.i / PX.qs.length * 100)}%"></div></div>
        <p class="text-sm font-bold text-slate-500 mb-2">${PX.i + 1} / ${PX.qs.length} · 맞히면 오답노트에서 졸업 🎓</p>`
-    : `<div class="bg-white rounded-2xl p-3 mb-3 shadow-sm"><div class="flex justify-between text-sm font-bold"><span>✅ ${PX.right}개 맞힘 <span class="text-slate-400">(${PX.total}문제)</span></span><span class="text-emerald-700">🎁 1P까지 ${10 - PX.since}개</span></div>
-       <div class="h-2.5 bg-slate-100 rounded-full mt-2"><div class="h-2.5 bg-gradient-to-r from-emerald-400 to-lime-400 rounded-full transition-all" style="width:${PX.since * 10}%"></div></div>
-       <p class="text-[11px] text-slate-500 mt-1">오늘 추가 포인트 ${extraToday()}/${extraCap()}P</p></div>`;
+    : `<div class="bg-white rounded-2xl p-3 mb-3 shadow-sm"><div class="flex justify-between text-sm font-bold"><span>✅ ${PX.right}개 맞힘 <span class="text-slate-400">(${PX.total}문제)</span></span><span class="text-emerald-700">🎁 이번 10문제 ${PX.bR || 0}/${PX.bT || 0}</span></div>
+       <div class="flex gap-1 mt-2">${Array.from({ length: PX_BLOCK }, (_, i) => `<div class="h-2.5 flex-1 rounded-full ${i < (PX.bT || 0) ? ((PX.bRes || [])[i] ? "bg-emerald-400" : "bg-rose-300") : "bg-slate-100"}"></div>`).join("")}</div>
+       <p class="text-[11px] text-slate-500 mt-1">10문제 중 ${PX_NEED}개 이상 맞히면 +1P · 오늘 추가 포인트 ${extraToday()}/${extraCap()}P</p></div>
+`;
   view(`<div class="sticky top-0 z-10 bg-slate-100/95 backdrop-blur px-4 py-3 flex items-center gap-2">
       <button onclick="${note ? "noteQuit()" : "pxLeave()"}" class="w-10 h-10 rounded-full bg-white shadow-sm font-black text-lg">←</button>
       <p class="flex-1 font-black">${title}</p></div>
@@ -386,9 +388,14 @@ function pxResult(ok) {
   const Q = PX.q;
   if (PX.mode === "note") { PX.res.push({ item: PX.items[PX.i], ok }); return; }
   PX.total++; PX.uT++;
-  if (ok) { PX.right++; PX.uR++; PX.since++; }
+  PX.bT = (PX.bT || 0) + 1; PX.bR = (PX.bR || 0) + (ok ? 1 : 0); (PX.bRes = PX.bRes || []).push(ok);
+  if (ok) { PX.right++; PX.uR++; }
   else noteWrong(Q.type === "math" ? "math" : "en", Q.type === "math" ? Q.p : Q.w);
-  if (PX.since >= 10) { PX.since = 0; extraReward("더 풀기 보상"); }
+  if (PX.bT >= PX_BLOCK) {   // 10문제 묶음: 8개 이상 맞혀야 1P (막 눌러서 모으지 못하게)
+    if (PX.bR >= PX_NEED) extraReward("더 풀기 보상");
+    else toast(`이번 10문제는 ${PX.bR}개 맞혔어요. ${PX_NEED}개 이상 맞혀야 +1P예요. 천천히 풀어 봐요 💪`, 2800);
+    PX.bT = 0; PX.bR = 0; PX.bRes = [];
+  }
   if (PX.uT >= 10) pxFlush();
 }
 function pxFlush() {
@@ -403,7 +410,9 @@ async function pxLeave() { pxFlush(); padDrop("px_"); studyStop(); await openMor
 // 오답이 정규 영어 시험 개수(하루 단어 수)만큼 모이면 시험이 열려요 · 통과하면 1P (모여야 열리니 따로 한도 없음)
 const NOTE_CAP = 30;   // 한 번에 최대 30문제
 const noteNeed = () => Math.max(5, Math.min(NOTE_CAP, Number(((S.settings || {})[S.kid.id] || {}).en_per_day) || 10));
-const NOTE_PASS = "오답노트 시험 통과";
+const NOTE_PASS = "오답노트 통과";   // EXTRA_RE 에 걸려서 더 풀기와 같은 하루 한도에 들어가요
+// 오늘 틀린 것은 내일부터 시험에 나와요 (일부러 틀리고 바로 시험 봐서 포인트 모으기 막기)
+const noteReady = () => (S.notes || []).filter(n => n.last_wrong && n.last_wrong < today());
 async function openNotes() {
   S.mode = "notes"; studyStop(); PX = null;
   await loadNotes(true);
@@ -423,15 +432,15 @@ async function openNotes() {
       <p class="flex-1 font-black text-lg">📒 오답노트</p></div>
     <div class="px-4 pb-8 space-y-3">
       ${S.notesOk ? "" : `<div class="bg-amber-100 text-amber-900 rounded-2xl p-3 text-sm font-bold">오답노트를 쓰려면 아빠가 설정을 한 번 더 해야 해요. (아빠에게 말해 줘요)</div>`}
-      ${(() => { const need = noteNeed(), open = all >= need;
+      ${(() => { const need = noteNeed(), ready = noteReady().length, fresh = all - ready, open = ready >= need;
         return open
         ? `<button id="noteTestBtn" onclick="noteStart()" class="w-full rounded-3xl p-4 text-white shadow-md bg-gradient-to-br from-rose-400 to-orange-500 text-left">
-        <p class="font-black text-xl">📝 오답노트 시험 보기 (${Math.min(all, NOTE_CAP)}문제)</p>
-        <p class="text-xs text-white/90 mt-1">맞힌 것은 졸업 🎓 · ${100 - missOk()}% 이상 맞히면 +1P</p></button>`
+        <p class="font-black text-xl">📝 오답노트 시험 보기 (${Math.min(ready, NOTE_CAP)}문제)</p>
+        <p class="text-xs text-white/90 mt-1">맞힌 것은 졸업 🎓 · ${100 - missOk()}% 이상 맞히면 +1P (하루 추가 포인트 ${extraToday()}/${extraCap()}P)${fresh ? ` · 오늘 틀린 ${fresh}개는 내일부터` : ""}</p></button>`
         : `<div id="noteTestBtn" class="w-full rounded-3xl p-4 bg-white shadow-sm text-left border-2 border-dashed border-rose-200">
         <p class="font-black text-xl text-slate-500">🔒 오답노트 시험</p>
-        <p class="text-sm text-slate-600 mt-1">틀린 문제가 <b class="text-rose-600">${need}개</b> 모이면 시험이 열려요 (지금 ${all}개)</p>
-        <div class="h-2 bg-rose-100 rounded-full mt-2"><div class="h-2 bg-rose-400 rounded-full" style="width:${Math.round(all / need * 100)}%"></div></div>
+        <p class="text-sm text-slate-600 mt-1">어제까지 틀린 문제가 <b class="text-rose-600">${need}개</b> 모이면 시험이 열려요 (지금 ${ready}개${fresh ? ` · 오늘 틀린 ${fresh}개는 내일부터 세요` : ""})</p>
+        <div class="h-2 bg-rose-100 rounded-full mt-2"><div class="h-2 bg-rose-400 rounded-full" style="width:${Math.min(100, Math.round(ready / need * 100))}%"></div></div>
         <p class="text-xs text-slate-500 mt-2">그동안 아래 틀린 단어·문제를 보면서 다시 외워 둬요 · 통과하면 +1P</p></div>`; })()}
       <div class="flex gap-2">
         <button onclick="S.noteTab='en';openNotes()" class="flex-1 rounded-xl py-2.5 font-black ${tab === "en" ? "bg-slate-900 text-white" : "bg-white"}">🔤 영어 ${nEn}</button>
@@ -440,9 +449,10 @@ async function openNotes() {
     </div></div>`);
 }
 async function noteStart() {
-  if (S.notes.length < noteNeed()) return toast(`틀린 문제가 ${noteNeed()}개 모이면 시험이 열려요 (지금 ${S.notes.length}개)`);
   if (S.notes.some(n => !n.id)) await loadNotes(false);
-  const pick = shuffle(S.notes).sort((a, b) => b.miss - a.miss).slice(0, NOTE_CAP);
+  const ready = noteReady();
+  if (ready.length < noteNeed()) return toast(`어제까지 틀린 문제가 ${noteNeed()}개 모이면 시험이 열려요 (지금 ${ready.length}개)`);
+  const pick = shuffle(ready).sort((a, b) => b.miss - a.miss).slice(0, NOTE_CAP);
   const enItems = pick.filter(n => n.subject === "en");
   let pool = enItems.length ? await enPool() : [];
   const extra = S.notes.filter(n => n.subject === "en").map(n => ({ en: n.data.en, ko: n.data.ko }));
@@ -478,12 +488,7 @@ async function noteFinish() {
     <button onclick="openMore()" class="w-full mt-2 bg-white font-black rounded-2xl py-3">💪 더 풀기로</button>
   </div>`);
   if (pass && n >= noteNeed()) {
-    let got = false;
-    try {
-      const k = S.points.filter(p => p.kid_id === S.kid.id && p.day === today() && String(p.reason).startsWith(NOTE_PASS)).length;
-      got = await addPoint(today(), `${NOTE_PASS} (${k + 1})`, 1);
-      if (got) S.points = (await q(db.from("points").select("*").eq("kid_id", S.kid.id), "포인트")) || S.points;
-    } catch (e) { fail(e); }
-    const el = document.getElementById("noteReward"); if (el && got) el.textContent = "🎁 +1P 받았어요!";
+    const got = await extraReward(NOTE_PASS);
+    const el = document.getElementById("noteReward"); if (el) el.textContent = got ? "🎁 +1P 받았어요!" : `오늘 추가 포인트(${extraCap()}P)는 다 받았어요`;
   }
 }

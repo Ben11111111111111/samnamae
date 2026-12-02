@@ -29,6 +29,8 @@
   <script src="content/math.js"></script>
   <script src="content/words.js"></script>
   <script src="content/reading.js"></script>
+  <script src="content/reading_more3.js"></script>
+  <script src="content/reading_more4.js"></script>
   <script src="content/audio.js"></script>
   <script src="content/play.js"></script>
   <script src="content/hangul.js"></script>
@@ -447,7 +449,7 @@ async function renderKidHome() {
         <div class="text-4xl">🎮</div><div class="flex-1"><p class="font-black text-xl">게임 놀이터</p><p class="text-xs text-white/90">풍선 터뜨리기 · 수학 로켓 · 짝 맞추기 · 철자 블록</p></div>
         <span class="text-xs font-bold bg-white/25 rounded-full px-2.5 py-1">🎁 ${gameRewardsToday()}/${GAME_REWARD_MAX}</span></button>
       <button id="moreBtn" onclick="openMore().catch(fail)" class="w-full text-left rounded-3xl p-4 text-white shadow-md bg-gradient-to-r from-emerald-500 to-teal-500 flex items-center gap-3 active:scale-[.98] transition">
-        <div class="text-4xl">💪</div><div class="flex-1"><p class="font-black text-xl">더 풀기 · 오답노트</p><p class="text-xs text-white/90">10개 맞힐 때마다 +1P · 📒 틀린 문제 ${(S.notes || []).length}개</p></div>
+        <div class="text-4xl">💪</div><div class="flex-1"><p class="font-black text-xl">더 풀기 · 오답노트</p><p class="text-xs text-white/90">10문제 중 8개 이상 맞히면 +1P · 📒 틀린 문제 ${(S.notes || []).length}개</p></div>
         <span class="text-xs font-bold bg-white/25 rounded-full px-2.5 py-1">🎁 ${extraToday()}/${extraCap()}P</span></button>
       ${late.length ? `<h2 class="font-black text-lg pt-2">🐢 밀린 과제 <span class="text-xs font-bold text-slate-500">(지금 해도 기록은 남지만 포인트는 없어요)</span></h2>
         <div class="space-y-2">${late.map(t => `<button onclick="startTask(${t.id})" class="w-full flex items-center gap-3 bg-white rounded-xl p-3 shadow-sm text-left">
@@ -629,8 +631,8 @@ function speak(word) {
   if (url === undefined) lookupCommons([word]);   // 다음번엔 녹음으로
   ttsSpeak(word);
 }
-function enSave() {
-  PROG.set(E.t.id, { kind: "en", n: E.list.length, phase: E.phase, i: E.i, seen: [...E.seen], tries: E.tries, el: Date.now() - E.t0, qs: E.qs, qi: E.qi, right: E.right, wrong: E.wrong });
+function enSave(qi = E.qi) {
+  PROG.set(E.t.id, { kind: "en", n: E.list.length, phase: E.phase, i: E.i, seen: [...E.seen], tries: E.tries, el: Date.now() - E.t0, qs: E.qs, qi, right: E.right, wrong: E.wrong });
 }
 function renderEn() {
   const t = E.t;
@@ -730,6 +732,7 @@ function enSpellTap(k) {
 }
 function enGraded(qz, ok, wait) {
   if (ok) E.right++; else { E.wrong.push(qz.w); noteWrong("en", qz.w); }
+  enSave(E.qi + 1);   // 답을 고른 순간 저장 → 앱을 껐다 켜도 같은 문제를 다시 풀 수 없어요
   setTimeout(async () => {
     E.qi++;
     if (E.qi < E.qs.length) return renderEn();
@@ -753,21 +756,31 @@ function startMath(t) {
   MA = { t, probs, queue: probs.map((_, i) => i), round: 1, first: {}, t0: Date.now(), cur: null, wrongNow: [] };
   const sv = PROG.get(t.id);
   if (sv && sv.kind === "math" && Array.isArray(sv.probs) && sv.probs.length && Array.isArray(sv.queue)) {
-    MA = { t, probs: sv.probs, queue: sv.queue, round: sv.round || 1, first: sv.first || {}, t0: Date.now() - (sv.el || 0), cur: null, wrongNow: sv.wrongNow || [] };
+    MA = { t, probs: sv.probs, queue: sv.queue, round: sv.round || 1, first: sv.first || {}, t0: Date.now() - (sv.el || 0), cur: null, wrongNow: sv.wrongNow || [], redo: sv.redo || {} };
     toast(MA.round === 1 ? `지난번에 풀던 ${MA.probs.length - MA.queue.length + 1}번 문제부터 이어서 해요 👍` : "지난번에 풀던 다시 풀기부터 이어서 해요 👍");
   }
   nextMath();
 }
+// 다시 풀기에서는 같은 종류의 새 숫자 문제를 내요 (보여 준 정답을 베껴 쓰지 못하게)
+function freshLike(p) {
+  for (let k = 0; k < 8; k++) { const n = SN_MATH.makeSet([p.kind], 1)[0]; if (n && n.q !== p.q) return n; }
+  return SN_MATH.makeSet([p.kind], 1)[0] || p;
+}
+const curProb = () => (MA.round > 1 && MA.redo && MA.redo[MA.cur]) || MA.probs[MA.cur];
 function nextMath() {
   if (!MA.queue.length) {
-    if (MA.wrongNow.length) { MA.queue = MA.wrongNow; MA.wrongNow = []; MA.round++; return renderMathRound(); }
+    if (MA.wrongNow.length) {
+      MA.queue = MA.wrongNow; MA.wrongNow = []; MA.round++;
+      MA.redo = MA.redo || {}; MA.queue.forEach(i => { MA.redo[i] = freshLike(MA.probs[i]); });
+      return renderMathRound();
+    }
     return mathDone();
   }
   MA.cur = MA.queue.shift();
   renderMath();
 }
 function mathSave(withCur) {
-  PROG.set(MA.t.id, { kind: "math", probs: MA.probs, queue: withCur && MA.cur != null ? [MA.cur, ...MA.queue] : MA.queue, round: MA.round, first: MA.first, wrongNow: MA.wrongNow, el: Date.now() - MA.t0 });
+  PROG.set(MA.t.id, { kind: "math", probs: MA.probs, queue: withCur && MA.cur != null ? [MA.cur, ...MA.queue] : MA.queue, round: MA.round, first: MA.first, wrongNow: MA.wrongNow, redo: MA.redo || {}, el: Date.now() - MA.t0 });
 }
 function renderMathRound() {
   mathSave(false);
@@ -775,7 +788,7 @@ function renderMathRound() {
     <div class="px-4 pb-8 text-center pt-8">
       <div class="text-5xl mb-3">🔁</div>
       <p class="text-xl font-black">틀린 문제 ${MA.queue.length}개를 다시 풀어요</p>
-      <p class="text-sm text-slate-500 mt-1">다 맞혀야 수학 과제가 끝나요!</p>
+      <p class="text-sm text-slate-500 mt-1">숫자만 바뀐 같은 종류 문제예요. 다 맞혀야 수학 과제가 끝나요!</p>
       <button onclick="nextMath()" class="w-full mt-6 bg-violet-600 text-white font-black text-lg rounded-2xl py-4">다시 풀기</button>
     </div>`);
 }
@@ -789,7 +802,7 @@ function mathInputs(p) {
 }
 function renderMath() {
   mathSave(true);
-  const p = MA.probs[MA.cur], total = MA.probs.length;
+  const p = curProb(), total = MA.probs.length;
   const doneN = MA.round === 1 ? total - MA.queue.length - 1 : null;
   view(`${topBar(MA.t, "수학 연산")}
     <div class="px-4 pb-8">
@@ -809,7 +822,7 @@ function renderMath() {
   document.querySelectorAll("#mIn input").forEach(el => el.addEventListener("keydown", e => { if (e.key === "Enter") mathSubmit(); }));
 }
 function mathSubmit() {
-  const p = MA.probs[MA.cur];
+  const p = curProb();
   const v = id => ($(id) ? $(id).value : "");
   if ($("mBtn").dataset.next) return nextMath();
   const inp = p.fmt === "divr" ? { q: v("mq"), r: v("mr") } : p.fmt === "frac" ? { w: v("mw"), n: v("mn"), d: v("md") } : { v: v("mv") };
@@ -845,7 +858,7 @@ function startRead(t) {
   const s = t.spec || {};
   const P = ((window.SN_READING || {})[s.grade] || [])[s.idx];
   if (!P) return toast("지문을 찾지 못했어요. 아빠에게 말해 줘요.");
-  RD = { t, P, pick: {}, t0: Date.now(), graded: false };
+  RD = { t, P, pick: {}, t0: Date.now(), graded: false, tries: 0, bad: {}, miss: [] };
   const sv = PROG.get(t.id);
   if (sv && sv.kind === "read" && sv.idx === s.idx && sv.pick) { RD.pick = sv.pick; if (Object.keys(sv.pick).length) toast("지난번에 고른 답을 그대로 두었어요 👍"); }
   renderRead();
@@ -860,8 +873,11 @@ function renderRead() {
     return `<div class="bg-white rounded-2xl shadow-sm p-4">
       <p class="text-[11px] font-bold text-amber-700 mb-1">${qi + 1}번 · ${READ_TYPE[qq.type] || ""}</p>
       <p class="font-bold mb-3 break-keep">${esc(qq.q).replace(/「([^」]+)」/g, "<u>$1</u>")}</p>
+      ${!graded && RD.miss.includes(qi) ? `<p class="text-xs font-bold text-rose-600 -mt-2 mb-2">❌ 다시 생각해 봐요. 지문에서 답을 찾아봐요</p>` : ""}
       <div class="grid gap-2">${qq.choices.map((c, ci) => {
         let cls = "bg-slate-50 border-2 border-slate-100";
+        const isBad = !graded && (RD.bad[qi] || []).includes(ci);
+        if (isBad) return `<button disabled class="bg-slate-100 border-2 border-slate-100 rounded-xl px-3 py-2.5 text-left text-sm break-keep text-slate-400 line-through">${"①②③④"[ci]} ${esc(c)}</button>`;
         if (!graded && pick[qi] === ci) cls = "bg-amber-50 border-2 border-amber-400";
         if (graded && ci === right) cls = "bg-emerald-50 border-2 border-emerald-400";
         else if (graded && pick[qi] === ci) cls = "bg-rose-50 border-2 border-rose-400";
@@ -876,7 +892,8 @@ function renderRead() {
       <div class="bg-white rounded-3xl shadow-sm p-5"><p class="text-[11px] font-bold text-amber-700">${esc(P.topic || "")}</p><h2 class="text-xl font-black mb-3 break-keep">${esc(P.title)}</h2>
         <div class="passage text-[17px] leading-8 text-slate-800 break-keep">${passageHtml(P.text)}</div></div>
       ${qs}
-      ${graded ? `<div class="text-center bg-amber-50 rounded-2xl p-4 font-black text-lg">${RD.score} / ${P.questions.length} 맞혔어요!</div>
+      ${graded ? `<div class="text-center bg-amber-50 rounded-2xl p-4 font-black text-lg">${P.questions.filter((qq, i) => pick[i] === qq.answer).length} / ${P.questions.length} 맞혔어요!</div>
+        ${RD.tries ? `<p class="text-center text-xs text-slate-500 -mt-2">처음 채점 ${RD.first}/${P.questions.length} · ${RD.tries + 1}번 만에 통과</p>` : ""}
         <button onclick="backHome()" class="w-full bg-amber-500 text-white font-black text-lg rounded-2xl py-4">홈으로</button>`
         : `<button onclick="readSubmit()" class="w-full ${allPicked ? "bg-amber-500 text-white" : "bg-slate-200 text-slate-500"} font-black text-lg rounded-2xl py-4">채점하기</button>`}
       ${padHtml("r" + RD.t.id)}
@@ -884,14 +901,31 @@ function renderRead() {
   padInit("r" + RD.t.id);
 }
 function readPick(qi, ci) { RD.pick[qi] = ci; PROG.set(RD.t.id, { kind: "read", idx: (RD.t.spec || {}).idx, pick: RD.pick }); const y = window.scrollY; renderRead(); window.scrollTo(0, y); }
+// 국어: 처음엔 1분, 다시 풀 때는 15초가 지나야 채점 · 4문제 중 3개 이상 맞혀야 끝
+const READ_MIN_MS = 60000, READ_RETRY_MS = 15000;
+const readNeed = n => Math.ceil(n * 0.75);
 async function readSubmit() {
   const { P, pick } = RD;
   if (!P.questions.every((_, i) => i in pick)) return toast("모든 문제에 답을 골라 주세요.");
-  RD.graded = true; PROG.del(RD.t.id);
-  const byType = {};
-  RD.score = P.questions.filter((qq, i) => { const ok = pick[i] === qq.answer; byType[qq.type] = ok ? 1 : 0; return ok; }).length;
-  const y = window.scrollY; renderRead(); window.scrollTo(0, y);
-  try { await finishTask(RD.t, { score: RD.score, total: P.questions.length, secs: Math.round((Date.now() - RD.t0) / 1000), detail: { grade: RD.t.spec.grade, idx: RD.t.spec.idx, byType } }); } catch (e) { fail(e); }
+  const wait = (RD.tries ? READ_RETRY_MS : READ_MIN_MS) - (Date.now() - (RD.tTry || RD.t0));
+  if (wait > 0) return toast(`지문을 꼼꼼히 읽었나요? 📖 ${Math.ceil(wait / 1000)}초 뒤에 채점할 수 있어요`, 2600);
+  const okAt = P.questions.map((qq, i) => pick[i] === qq.answer);
+  const score = okAt.filter(Boolean).length;
+  if (RD.first == null) {   // 처음 채점한 점수로 기록해요
+    RD.first = score; RD.byType = {};
+    P.questions.forEach((qq, i) => { RD.byType[qq.type] = okAt[i] ? 1 : 0; });
+  }
+  const y = window.scrollY;
+  if (score < readNeed(P.questions.length)) {
+    RD.tries++; RD.tTry = Date.now(); RD.miss = [];
+    okAt.forEach((ok, i) => { if (!ok) { RD.miss.push(i); (RD.bad[i] = RD.bad[i] || []).push(pick[i]); delete pick[i]; } });
+    PROG.set(RD.t.id, { kind: "read", idx: (RD.t.spec || {}).idx, pick });
+    renderRead(); window.scrollTo(0, y);
+    return toast(`${P.questions.length}문제 중 ${readNeed(P.questions.length)}개 이상 맞혀야 끝나요. ❌ 문제를 지문에서 다시 찾아봐요`, 3200);
+  }
+  RD.graded = true; RD.score = RD.first; PROG.del(RD.t.id);
+  renderRead(); window.scrollTo(0, y);
+  try { await finishTask(RD.t, { score: RD.first, total: P.questions.length, secs: Math.round((Date.now() - RD.t0) / 1000), detail: { grade: RD.t.spec.grade, idx: RD.t.spec.idx, byType: RD.byType, tries: RD.tries + 1 } }); } catch (e) { fail(e); }
 }
 
 // =====================================================================
@@ -1129,7 +1163,10 @@ function pGift() {
       <div class="flex items-center gap-3">${avatar(k, S.photoUrls[k.photo] || "", "w-11 h-11")}<div class="flex-1"><p class="font-black">${esc(k.name)}</p><p class="text-sm"><b class="text-indigo-700 text-lg">${tot}P</b> / 목표 ${goal}P</p></div>
         <button onclick="giveGift(${k.id})" class="text-sm font-bold rounded-xl px-3 py-2 ${tot >= goal ? "bg-pink-500 text-white" : "bg-slate-100 text-slate-500"}">🎁 선물 주기</button></div>
       <div class="h-2 bg-slate-100 rounded-full mt-3"><div class="h-2 bg-gradient-to-r from-amber-400 to-pink-500 rounded-full" style="width:${Math.min(100, Math.round(tot / goal * 100))}%"></div></div>
-      <div class="flex gap-2 mt-3"><input id="gAmt${k.id}" type="number" step="0.5" placeholder="P" class="w-20 border rounded-xl px-2 py-2 text-sm"><input id="gWhy${k.id}" placeholder="이유 (예: 심부름 칭찬)" class="flex-1 border rounded-xl px-3 py-2 text-sm"><button onclick="givePoint(${k.id})" class="bg-indigo-600 text-white text-sm font-bold rounded-xl px-3">주기</button></div>
+      <div class="mt-3 bg-amber-50 rounded-xl p-3"><p class="text-sm font-black text-amber-800 mb-2">⭐ 보너스 포인트 주기</p>
+        <div class="flex gap-1.5 mb-2">${[1, 2, 3, 5, 10].map(n => `<button onclick="$('gAmt${k.id}').value=${n}" class="flex-1 bg-white border border-amber-200 text-amber-800 text-sm font-bold rounded-lg py-1.5">+${n}</button>`).join("")}</div>
+        <div class="flex gap-2"><input id="gAmt${k.id}" type="number" step="0.5" placeholder="P" class="w-20 border rounded-xl px-2 py-2 text-sm"><input id="gWhy${k.id}" placeholder="이유 (예: 심부름 칭찬)" class="flex-1 min-w-0 border rounded-xl px-3 py-2 text-sm"><button onclick="givePoint(${k.id})" class="bg-amber-500 text-white text-sm font-bold rounded-xl px-3">주기</button></div>
+        <p class="text-xs text-amber-700 mt-1.5">숫자는 직접 써도 돼요. 빼려면 −를 붙여요 (예: -2). 하루 한도와 상관없이 바로 들어가요.</p></div>
       <details class="mt-3 text-sm"><summary class="cursor-pointer text-slate-500 font-bold">포인트 내역</summary><div class="mt-2 divide-y divide-slate-100">${S.points.filter(p => p.kid_id === k.id).sort((a, b) => String(b.created_at || b.day).localeCompare(String(a.created_at || a.day))).slice(0, 40).map(p => `<div class="flex items-center gap-2 py-1.5"><span class="text-slate-500 w-10">${md(p.day)}</span><span class="flex-1">${esc(p.reason)}</span><b class="${num(p.amount) < 0 ? "text-rose-600" : "text-emerald-700"}">${num(p.amount) > 0 ? "+" : ""}${num(p.amount)}</b><button onclick="delPoint(${p.id})" class="text-xs text-slate-400">✕</button></div>`).join("") || `<p class="text-slate-400 py-2">아직 없어요.</p>`}</div></details>
     </div>`; }).join("")}
     <div class="bg-white rounded-2xl shadow-sm p-4 text-sm space-y-2"><p class="font-black text-base">⚙️ 포인트 규칙</p>
@@ -1138,10 +1175,10 @@ function pGift() {
       <label class="flex items-center justify-between">선물 목표 포인트 <input id="fGoal" type="number" value="${goal}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       ${"miss_ok_pct" in f ? `<label class="flex items-center justify-between">시험 통과: 틀려도 되는 비율 (%) <input id="fMiss" type="number" step="1" min="0" max="100" value="${missOk()}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       <p class="text-xs text-slate-500 -mt-1">영어 단어 시험·오답노트 시험에 똑같이 써요. 지금: 20문제 중 ${needRight(20)}개, 10문제 중 ${needRight(10)}개 이상 맞히면 통과</p>` : ""}
-      ${S.practiceDb ? `<label class="flex items-center justify-between">더 풀기 하루 추가 포인트 한도 <input id="fExtra" type="number" step="1" min="0" value="${num(f.extra_cap)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>` : ""}
+      ${S.practiceDb ? `<label class="flex items-center justify-between">더 풀기·오답노트 하루 추가 포인트 한도 <input id="fExtra" type="number" step="1" min="0" value="${num(f.extra_cap)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>` : ""}
       <input id="fNote" value="${esc(f.gift_note || "")}" placeholder="선물 안내 (예: 원하는 책 한 권 또는 1만 원 이하 선물)" class="w-full border rounded-xl px-3 py-2">
       <button onclick="saveFam()" class="w-full bg-indigo-600 text-white font-black rounded-xl py-3">💾 저장</button>
-      <p class="text-xs text-slate-500">늦게 한 과제는 포인트가 없어요. 한 과목·한 날짜 포인트는 한 번만 받아요. 더 풀기는 10개 맞힐 때마다 1P (하루 한도까지) · 오답노트 시험은 틀린 문제가 하루 영어 단어 수만큼 모이면 열리고, 통과하면 1P (하루 한도와 따로) · 게임은 따로 하루 1P까지.</p></div>
+      <p class="text-xs text-slate-500">늦게 한 과제는 포인트가 없어요. 한 과목·한 날짜 포인트는 한 번만 받아요. 더 풀기는 10문제마다 8개 이상 맞히면 1P · 오답노트 시험은 어제까지 틀린 문제가 하루 영어 단어 수만큼 모이면 열리고 통과하면 1P (둘 합쳐 하루 한도까지) · 국어는 4문제 중 3개 이상 맞혀야 끝나요 · 수학 다시 풀기는 새 숫자 문제 · 게임은 따로 하루 1P까지.</p></div>
   </div>`;
 }
 async function saveFam() {
@@ -1164,9 +1201,11 @@ async function giveGift(kidId) {
   try { await addParentPoint(kidId, -goal, `선물 지급 −${goal}P${S.fam.gift_note ? " · " + S.fam.gift_note : ""}`); toast("🎁 선물 기록을 남겼어요!"); await openParent(); } catch (e) { fail(e); }
 }
 async function givePoint(kidId) {
-  const amt = num($("gAmt" + kidId).value), why = $("gWhy" + kidId).value.trim();
-  if (!amt || !why) return toast("포인트와 이유를 넣어 주세요.");
-  try { await addParentPoint(kidId, amt, `아빠가 줌: ${why}`); toast("💎 줬어요!"); await openParent(); } catch (e) { fail(e); }
+  const k = S.kids.find(x => x.id === kidId) || {}, amt = Math.round(num($("gAmt" + kidId).value) * 2) / 2, why = $("gWhy" + kidId).value.trim() || "칭찬";
+  if (!amt) return toast("몇 포인트 줄지 골라 주세요.");
+  if (Math.abs(amt) > 100) return toast("한 번에 100P까지만 줄 수 있어요.");
+  if (!confirm(`${k.name || ""}에게 ${amt > 0 ? "+" : ""}${amt}P (${why}) ${amt > 0 ? "줄까요?" : "뺄까요?"}`)) return;
+  try { await addParentPoint(kidId, amt, `${amt > 0 ? "⭐ 아빠 보너스" : "아빠가 뺌"}: ${why}`); toast(amt > 0 ? `⭐ ${k.name || ""}에게 ${amt}P 줬어요!` : `${-amt}P 뺐어요.`); await openParent(); } catch (e) { fail(e); }
 }
 async function delPoint(id) {
   if (!confirm("이 포인트 기록을 지울까요?")) return;

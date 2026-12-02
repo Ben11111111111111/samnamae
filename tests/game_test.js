@@ -9,7 +9,7 @@ const KST = () => new Date(Date.now() + 9 * 3600e3);
 const T0 = KST().toISOString().slice(0, 10);
 
 (async () => {
-  const browser = await chromium.launch(); let fails = 0;
+  const browser = await chromium.launch({ args: ["--mute-audio"] }); let fails = 0;
   const ok = (c, m) => { console.log((c ? "✅ " : "❌ ") + m); if (!c) fails++; };
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await ctx.route("**/*", route => {

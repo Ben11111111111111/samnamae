@@ -1,5 +1,10 @@
 // 우리집 공부방 테스트용 가짜 Supabase (메모리 DB + 로그인 + 보안 규칙 흉내 + 사진 저장소)
 // window.FAKE_DB = { 표이름: [행...] }, window.FAKE_USERS = { 이메일: { id, password } }, window.FAKE_PARENTS = [uid...]
+// 테스트 중에는 실제 스피커로 소리가 나지 않게 (발음 읽기·녹음 재생 막기)
+try {
+  if (window.speechSynthesis) { window.speechSynthesis.speak = function () {}; window.speechSynthesis.cancel = function () {}; }
+  HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+} catch (e) {}
 (function () {
   const DB = window.FAKE_DB || (window.FAKE_DB = {});
   const USERS = window.FAKE_USERS || (window.FAKE_USERS = {});
@@ -130,8 +135,9 @@
       if (fn === "note_wrong") {
         const W = DB.wrong_notes || (DB.wrong_notes = []);
         const r = W.find(x => x.kid_id === args.p_kid && x.subject === args.p_subject && x.key === args.p_key);
-        if (r) { r.miss++; r.cleared = false; r.data = args.p_data; }
-        else W.push({ id: nid++, kid_id: args.p_kid, subject: args.p_subject, key: args.p_key, data: args.p_data, miss: 1, cleared: false, last_wrong: args.p_day });
+        const td = typeof today === "function" ? today() : new Date().toISOString().slice(0, 10);
+        if (r) { r.miss++; r.cleared = false; r.data = args.p_data; r.last_wrong = td; }
+        else W.push({ id: nid++, kid_id: args.p_kid, subject: args.p_subject, key: args.p_key, data: args.p_data, miss: 1, cleared: false, last_wrong: td });
       } else if (fn === "note_clear") {
         (DB.wrong_notes || []).forEach(x => { if (x.kid_id === args.p_kid && args.p_ids.includes(x.id)) x.cleared = true; });
       } else {

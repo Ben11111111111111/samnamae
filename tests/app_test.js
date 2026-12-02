@@ -20,7 +20,7 @@ const T0 = KST().toISOString().slice(0, 10);
 const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ["--mute-audio"] });
   let fails = 0;
   const ok = (c, m) => { console.log((c ? "✅ " : "❌ ") + m); if (!c) fails++; };
   const dictCalls = [];
@@ -189,7 +189,7 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   await shot("05_math");
   const answerMath = async (wrong) => {
     await page.evaluate(w => {
-      const p = MA.probs[MA.cur], set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      const p = curProb(), set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
       const bad = x => String(Number(x) + 1);
       if (p.fmt === "divr") { set("mq", p.ans.q); set("mr", w ? bad(p.ans.r) : p.ans.r); }
       else if (p.fmt === "frac") { if (p.ans.d === 1) set("mw", w ? bad(p.ans.n) : p.ans.n); else { set("mn", w ? bad(p.ans.n) : p.ans.n); set("md", p.ans.d); } }
@@ -201,6 +201,7 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   for (let i = 0; i < 20; i++) await answerMath(i < 2);
   ok(/틀린 문제 2개를 다시 풀어요/.test(await text()), "틀린 2문제 다시 풀기 안내");
   await click("text=다시 풀기");
+  ok(await page.evaluate(() => Object.keys(MA.redo).length === 2 && Object.entries(MA.redo).every(([i, p]) => p.q !== MA.probs[i].q && p.kind === MA.probs[i].kind)), "다시 풀기는 같은 종류의 새 숫자 문제 (정답 베끼기 막기)");
   for (let i = 0; i < 2; i++) await answerMath(false);
   await page.waitForTimeout(500);
   ok(/처음에 18 \/ 20 맞힘/.test(await text()), "수학 결과: 처음 18/20");
@@ -216,6 +217,9 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   await shot("07_read");
   const ans = await page.evaluate(() => RD.P.questions.map(q => q.answer));
   for (let i = 0; i < 4; i++) { await page.evaluate(([qi, ci]) => readPick(qi, ci), [i, i === 3 ? (ans[i] + 1) % 4 : ans[i]]); }
+  await click("text=채점하기"); await page.waitForTimeout(300);
+  ok(/초 뒤에 채점할 수 있어요/.test(await text()) && !(await page.evaluate(() => RD.graded)), "국어: 너무 빨리 채점하면 막힘 (지문 먼저 읽기)");
+  await page.evaluate(() => { RD.t0 -= 61000; });
   await click("text=채점하기"); await page.waitForTimeout(500);
   ok(/3 \/ 4 맞혔어요/.test(await text()) && /💡/.test(await text()), "국어 채점 3/4 + 정답 이유");
   await page.waitForTimeout(400);
@@ -230,6 +234,7 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   // 이미 끝낸 과제를 다시 해도 포인트 또 안 줌
   await page.click("#todayList button:nth-child(3)"); await page.waitForTimeout(300);
   for (let i = 0; i < 4; i++) await page.evaluate(([qi, ci]) => readPick(qi, ci), [i, ans[i]]);
+  await page.evaluate(() => { RD.t0 -= 61000; });
   await click("text=채점하기"); await page.waitForTimeout(500);
   await save();
   ok(myPts() === 4, "끝낸 과제 다시 해도 포인트 그대로");
@@ -264,6 +269,7 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   await page.evaluate(id => startTask(id), lateRead.id); await page.waitForTimeout(300);
   const ans2 = await page.evaluate(() => RD.P.questions.map(q => q.answer));
   for (let i = 0; i < 4; i++) await page.evaluate(([qi, ci]) => readPick(qi, ci), [i, ans2[i]]);
+  await page.evaluate(() => { RD.t0 -= 61000; });
   await click("text=채점하기"); await page.waitForTimeout(500);
   await save();
   ok(state.db.tasks.find(x => x.id === lateRead.id).status === "late" && !state.db.points.some(p => p.kid_id === mg.id), "밀린 과제 완료 = 늦게(🐢), 포인트 없음");
@@ -302,7 +308,15 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   ok(myPts() === 0 && state.db.points.some(p => p.kid_id === yw.id && /^선물 지급/.test(p.reason) && p.amount === -4), "선물 주기 → 4P 빠짐 (0P)");
   await page.fill(`#gAmt${yw.id}`, "2"); await page.fill(`#gWhy${yw.id}`, "심부름"); await page.click(`button[onclick="givePoint(${yw.id})"]`); await page.waitForTimeout(500);
   await save();
-  ok(myPts() === 2, "아빠가 포인트 직접 주기 +2P");
+  ok(myPts() === 2 && state.db.points.some(p => p.kid_id === yw.id && /^⭐ 아빠 보너스: 심부름/.test(p.reason)), "아빠가 포인트 직접 주기 +2P");
+  await page.click(`#gAmt${yw.id} >> xpath=../../div[1]/button[4]`); await page.waitForTimeout(100);
+  ok(await page.inputValue(`#gAmt${yw.id}`) === "5", "보너스 빠른 버튼 +5 → 칸에 5");
+  await page.click(`button[onclick="givePoint(${yw.id})"]`); await page.waitForTimeout(500);
+  await save();
+  ok(myPts() === 7 && state.db.points.some(p => p.kid_id === yw.id && p.amount === 5 && /^⭐ 아빠 보너스: 칭찬/.test(p.reason)), "이유 없이 +5P → '칭찬'으로 들어감 (7P)");
+  await page.fill(`#gAmt${yw.id}`, "-5"); await page.fill(`#gWhy${yw.id}`, "약속 안 지킴"); await page.click(`button[onclick="givePoint(${yw.id})"]`); await page.waitForTimeout(500);
+  await save();
+  ok(myPts() === 2, "−5P 빼기 → 2P");
   await shot("13_parent_gift");
 
   // ===== 11) 단어장 CSV 올리기 (보카 형식 칸 이름)

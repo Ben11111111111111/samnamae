@@ -8,7 +8,7 @@ const SHOTS = path.join(__dirname, "shots"); fs.mkdirSync(SHOTS, { recursive: tr
 const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 
 (async () => {
-  const browser = await chromium.launch(); let fails = 0;
+  const browser = await chromium.launch({ args: ["--mute-audio"] }); let fails = 0;
   const ok = (c, m) => { console.log((c ? "✅ " : "❌ ") + m); if (!c) fails++; };
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await ctx.route("**/*", route => {
@@ -51,7 +51,7 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   };
   // 수학 답 넣기 (wrong=true면 틀린 답)
   const fillMath = wrong => page.evaluate(w => {
-    const p = S.mode === "px" ? PX.q.p : MA.probs[MA.cur];
+    const p = S.mode === "px" ? PX.q.p : curProb();
     const set = (id, v) => { const e = document.getElementById(id); if (e) e.value = String(v); };
     if (p.fmt === "divr") { set("mq", p.ans.q + (w ? 1 : 0)); set("mr", p.ans.r); }
     else if (p.fmt === "frac") { if (p.ans.d === 1) set("mw", p.ans.n + (w ? 1 : 0)); else { set("mn", p.ans.n + (w ? 1 : 0)); set("md", p.ans.d); } }
@@ -135,6 +135,17 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   await reopen();
   await page.click("#todayList button:nth-child(3)"); await W(400);
   ok(await page.evaluate(() => RD.pick[0] === 2 && RD.pick[1] === 1), "국어: 앱을 껐다 켜도 고른 답 그대로");
+  // 2개만 맞히면 안 끝나고, 틀린 문제는 정답을 안 보여 주고 다시 찾게
+  const rAns = await page.evaluate(() => RD.P.questions.map(q => q.answer));
+  await page.evaluate(a => { [0, 1, 2, 3].forEach(i => readPick(i, i < 2 ? a[i] : (a[i] + 1) % 4)); RD.t0 -= 61000; readSubmit(); }, rAns); await W(300);
+  t = await text();
+  ok(await page.evaluate(() => !RD.graded && RD.miss.join() === "2,3" && !(2 in RD.pick)) && /3개 이상 맞혀야 끝나요/.test(t) && /다시 생각해 봐요/.test(t) && !/정답은/.test(t), "국어 2/4: 안 끝남 · 틀린 문제만 다시 (정답은 안 보여 줌)");
+  await shot("38a_read_retry");
+  await page.evaluate(a => { readPick(2, a[2]); readPick(3, a[3]); readSubmit(); }, rAns); await W(200);
+  ok(/초 뒤에 채점/.test(await text()), "국어 다시 채점도 잠깐 기다려야 해요");
+  await page.evaluate(a => { readPick(2, a[2]); readPick(3, a[3]); RD.tTry -= 16000; readSubmit(); }, rAns); await W(500);
+  D = await db();
+  ok(D.tasks.find(t => t.subject === "read").status === "done" && D.tasks.find(t => t.subject === "read").score === 2, "국어: 고쳐서 통과 · 점수는 처음 채점(2/4)으로 기록");
   await page.evaluate(() => backHome()); await W(600);
 
   // ---------- 💪 더 풀기: 영어 10개 맞히면 1P ----------
@@ -167,10 +178,20 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   await page.evaluate(() => pxMathSubmit()); await W(300);
   for (let i = 0; i < 3; i++) { await fillMath(); await page.evaluate(() => pxMathSubmit()); await W(800); }
   ok(await page.evaluate(() => PX.right === 3 && PX.total === 4), "수학 더 풀기 4문제 (3개 맞힘)");
+  // 10문제 중 7개만 맞히면 포인트 없음 (막 눌러서 모으기 막기)
+  for (let i = 0; i < 6; i++) {
+    const w = i < 2;
+    await fillMath(w); await page.evaluate(() => pxMathSubmit()); await W(w ? 200 : 800);
+    if (w) { await page.evaluate(() => pxMathSubmit()); await W(300); }
+  }
+  ok(await page.evaluate(() => PX.total === 10 && PX.right === 7 && PX.bT === 0) && !(await db()).points.some(p => p.reason === "더 풀기 보상 (2)"), "더 풀기 10문제 중 7개: 포인트 없음 (8개 이상이어야)");
+  await page.evaluate(() => { FAKE_DB.wrong_notes.splice(-2); });   // 아래 오답노트 개수 맞추려고 방금 틀린 2개는 빼요
   await page.evaluate(() => pxLeave()); await W(600);
 
   // ---------- 📒 오답노트 시험 ----------
   await page.evaluate(async () => { const ws = (await getBookWords("builtin:4")).slice(30, 33); ws.forEach(w => noteWrong("en", w)); }); await W(300);
+  const yday = await page.evaluate(() => addDays(today(), -1));
+  await page.evaluate(y => FAKE_DB.wrong_notes.forEach(n => { n.last_wrong = y; }), yday);
   await page.click("#noteBtn"); await W(600);
   t = await text();
   const nNotes = (await db()).wrong_notes.filter(n => !n.cleared).length;
@@ -178,7 +199,11 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   await shot("37_notes_locked");
   await page.evaluate(async () => { const ws = (await getBookWords("builtin:4")).slice(40, 44); ws.forEach(w => noteWrong("en", w)); }); await W(300);
   await page.evaluate(() => openNotes()); await W(600);
-  ok(await page.$("button#noteTestBtn") !== null && /오답노트 시험 보기 \(10문제\)/.test(await text()), "오답 10개 모이면 시험 열림");
+  t = await text();
+  ok(!(await page.$("button#noteTestBtn")) && /오늘 틀린 4개는 내일부터/.test(t), "오늘 틀린 것은 내일부터 셈 (일부러 틀리고 바로 시험 보기 막기)");
+  await page.evaluate(y => { FAKE_DB.wrong_notes.forEach(n => { n.last_wrong = y; }); }, yday);
+  await page.evaluate(() => openNotes()); await W(600);
+  ok(await page.$("button#noteTestBtn") !== null && /오답노트 시험 보기 \(10문제\)/.test(await text()), "어제까지 틀린 것 10개 모이면 시험 열림");
   await shot("37b_notes_open");
   await page.click("#noteTestBtn"); await W(600);
   const nq = await page.evaluate(() => PX.qs.length);
@@ -194,15 +219,15 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   D = await db();
   t = await text();
   ok(/오답노트 시험 통과/.test(t) && D.wrong_notes.every(n => n.cleared), "오답노트 시험 다 맞힘 → 모두 졸업 🎓");
-  ok(D.points.some(p => p.reason === "오답노트 시험 통과 (1)" && p.amount === 1) && /\+1P 받았어요/.test(t), "오답노트 시험 통과 → +1P (하루 한도와 따로)");
+  ok(D.points.some(p => p.reason === "오답노트 통과 (2)" && p.amount === 1) && /\+1P 받았어요/.test(t), "오답노트 시험 통과 → +1P (하루 추가 포인트 한도 안에서)");
   await page.evaluate(() => openNotes()); await W(500);
   ok(/🔒 오답노트 시험/.test(await text()), "다 졸업하면 다시 잠김 (또 모여야 열림)");
   await page.evaluate(() => openMore()); await W(500);
   await shot("38_note_result");
 
   // ---------- 하루 추가 포인트 한도 (3P) ----------
-  const g1 = await page.evaluate(() => extraReward("더 풀기 보상")), g2 = await page.evaluate(() => extraReward("더 풀기 보상")), g3 = await page.evaluate(() => extraReward("더 풀기 보상"));
-  ok(g1 === 1 && g2 === 1 && g3 === 0 && await page.evaluate(() => extraToday()) === 3, "더 풀기 추가 포인트는 하루 3P까지 (오답노트 통과는 따로)");
+  const g1 = await page.evaluate(() => extraReward("더 풀기 보상")), g2 = await page.evaluate(() => extraReward("더 풀기 보상"));
+  ok(g1 === 1 && g2 === 0 && await page.evaluate(() => extraToday()) === 3, "더 풀기·오답노트 추가 포인트 합쳐 하루 3P까지");
 
   // ---------- 한글 발음 끄기 · 로켓 분수 ----------
   ok(await page.evaluate(() => { S.settings[1].show_hangul = false; const a = HG("apple"); S.settings[1].show_hangul = true; return a === "" && HG("apple") !== ""; }), "아빠가 한글 발음을 끄면 안 보임");
@@ -211,7 +236,7 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   // ---------- 👨 아빠 화면 ----------
   await page.evaluate(async () => { localStorage.setItem("fake_sess", "dad@x"); await afterLogin(); }); await W(700);
   t = await text();
-  ok(/더 풀기/.test(t) && /영어 10\/10/.test(t) && /수학 3\/4/.test(t) && /오답 0개/.test(t), "아빠 오늘: 더 풀기 푼 문제·오답 수");
+  ok(/더 풀기/.test(t) && /영어 10\/10/.test(t) && /수학 7\/10/.test(t) && /오답 0개/.test(t), "아빠 오늘: 더 풀기 푼 문제·오답 수 " + ((t.match(/💪 더 풀기.{0,80}/) || [""])[0]));
   await shot("39_parent_today");
   await page.evaluate(() => { S.ptab = "set"; renderParent(); }); await W(200);
   ok(await page.$("#sHg") !== null, "과제 설정: 한글 발음 켜기/끄기");
