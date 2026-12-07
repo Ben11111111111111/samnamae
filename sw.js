@@ -1,7 +1,7 @@
 // 우리집 공부방: 홈 화면 앱용 서비스 워커
 // 앱 파일은 인터넷이 되면 항상 새 것을 받고(고친 내용이 바로 보이게), 끊겼을 때만 저장해 둔 것을 씀.
 // Supabase 기록(로그인·과제·포인트)은 저장하지 않음.
-const CACHE = "sn-app-v7";
+const CACHE = "sn-app-v8";
 const FILES = ["./", "./index.html", "./config.js", "./content/math.js", "./content/words.js", "./content/reading.js", "./content/reading_more3.js", "./content/reading_more4.js", "./content/audio.js", "./content/play.js", "./content/hangul.js", "./content/practice.js",
   "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
 

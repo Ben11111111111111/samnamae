@@ -229,6 +229,19 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   const g1 = await page.evaluate(() => extraReward("더 풀기 보상")), g2 = await page.evaluate(() => extraReward("더 풀기 보상"));
   ok(g1 === 1 && g2 === 0 && await page.evaluate(() => extraToday()) === 3, "더 풀기·오답노트 추가 포인트 합쳐 하루 3P까지");
 
+  // ---------- 🎁 선물 바: 목표를 넘으면 다음 선물 바가 다시 차요 ----------
+  const bar = await page.evaluate(async () => {
+    const keep = S.points, g = S.fam.goal, w = () => document.querySelector(".from-amber-400").style.width;
+    S.fam.goal = 50; S.points = [{ kid_id: S.kid.id, day: today(), reason: "t", amount: 56 }]; await renderKidHome();
+    const r = [w(), !!document.getElementById("giftReady"), /다음 선물까지/.test(document.body.innerText) && /44P 남음/.test(document.body.innerText)];
+    S.points = [{ kid_id: S.kid.id, day: today(), reason: "t", amount: 30 }]; await renderKidHome();
+    r.push(w(), !document.getElementById("giftReady") && /20P 남음/.test(document.body.innerText));
+    S.points = [{ kid_id: S.kid.id, day: today(), reason: "t", amount: 100 }]; await renderKidHome();
+    r.push(w(), /선물 2개 받을 수 있어요/.test(document.body.innerText));
+    S.points = keep; S.fam.goal = g; await renderKidHome(); return r.join();
+  });
+  ok(bar === "12%,true,true,60%,true,0%,true", "선물 바: 56P면 선물 알림 + 다음 선물까지 44P(12%) · 30P면 60% · 100P면 선물 2개 " + bar);
+
   // ---------- 한글 발음 끄기 · 로켓 분수 ----------
   ok(await page.evaluate(() => { S.settings[1].show_hangul = false; const a = HG("apple"); S.settings[1].show_hangul = true; return a === "" && HG("apple") !== ""; }), "아빠가 한글 발음을 끄면 안 보임");
   ok(await page.evaluate(() => rocketKinds().includes("fracsub")), "수학 로켓에 분수 문제도 섞임");
