@@ -184,12 +184,13 @@ function popHit(b, c) {
 // 🚀 수학 로켓: 답을 골라 로켓 발사 (45초)
 function mathChoices(p) {
   const right = SN_MATH.answerText(p), set = new Set([right]);
+  if (p.fmt === "pick") return { right, choices: shuffle([...(p.opts || [right])]) };
   const R = (a, b) => a + Math.floor(Math.random() * (b - a + 1)), pk = a => a[Math.floor(Math.random() * a.length)];
   for (let g = 0; set.size < 4 && g < 60; g++) {
     let v;
     if (p.fmt === "int") { const x = Number(p.ans) + pk([-10, -2, -1, 1, 2, 10, R(3, 9), -R(3, 9)]); if (x >= 0) v = String(x); }
     else if (p.fmt === "dec") { const d = (String(p.ans).split(".")[1] || "").length || 1, st = 10 ** -d; const x = Number(p.ans) + pk([-1, 1, -10 * st, 10 * st, st, -st, 2 * st]); if (x > 0) v = String(Number(x.toFixed(d))); }
-    else if (p.fmt === "frac") { const n = p.ans.n + pk([-1, 1, 2, -2]), d = p.ans.d + pk([0, 0, 1, -1]); if (n > 0 && d > 1) v = SN_MATH.fracText(SN_MATH._red(n, d)); }
+    else if (p.fmt === "frac") { const n = p.ans.n + pk([-1, 1, 2, -2]), d = p.ans.d + pk([0, 0, 1, -1]); if (n > 0 && d > 1) v = p.form === "improper" ? (n > d ? `${n}/${d}` : "") : SN_MATH.fracText(SN_MATH._red(n, d)); }
     else if (p.fmt === "divr") { const q2 = Math.max(0, p.ans.q + pk([-1, 1, 0])), r2 = Math.max(0, p.ans.r + pk([-1, 1, 2, 0])); v = `몫 ${q2}, 나머지 ${r2}`; }
     if (v) set.add(v);
   }

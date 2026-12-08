@@ -118,7 +118,7 @@ const noteKey = (subject, it) => (subject === "en" ? String(it.en || "").trim().
 function noteWrong(subject, it) {
   if (!S.kid || S.role !== "kid" || !it) return;
   const key = noteKey(subject, it); if (!key) return;
-  const data = subject === "en" ? { en: it.en, ko: it.ko } : { kind: it.kind, q: it.q, fmt: it.fmt, ans: it.ans, ...(it.reduce ? { reduce: true } : {}) };
+  const data = subject === "en" ? { en: it.en, ko: it.ko } : { kind: it.kind, q: it.q, fmt: it.fmt, ans: it.ans, ...(it.reduce ? { reduce: true } : {}), ...(it.form ? { form: it.form } : {}), ...(it.opts ? { opts: it.opts } : {}) };
   S.notes = S.notes || [];
   const ex = S.notes.find(n => n.subject === subject && n.key === key);
   if (ex) ex.miss = (ex.miss || 1) + 1;
@@ -344,7 +344,7 @@ function pxQHtml(Q) {
   const p = Q.p, kd = SN_MATH.KINDS[p.kind];
   return `<div class="bg-white rounded-3xl shadow-sm p-6 text-center mb-4">${kd ? `<p class="text-xs font-bold text-violet-600 mb-1">${esc(kd.label)}</p>` : ""}<p class="text-4xl font-black break-keep leading-snug">${esc(p.q)}${/\?$/.test(p.q) ? "" : " ="}</p></div>
     <div id="mIn">${mathInputs(p)}</div>
-    ${p.fmt === "frac" ? `<p class="text-xs text-slate-500 text-center mt-2">답이 자연수면 '자연수' 칸에만 써요.</p>` : ""}
+    ${p.fmt === "frac" ? `<p class="text-xs text-slate-500 text-center mt-2">${fracHint(p) || "답이 자연수면 '자연수' 칸에만 써요."}</p>` : ""}
     <div id="pxFb" class="h-14 flex items-center justify-center font-black text-xl"></div>
     <button id="pxBtn" onclick="pxMathSubmit()" class="w-full bg-violet-600 text-white font-black text-lg rounded-2xl py-4">확인</button>
     ${padHtml(pxPadKey())}`;
@@ -379,6 +379,7 @@ function pxMathSubmit() {
   const inp = p.fmt === "divr" ? { q: v("mq"), r: v("mr") } : p.fmt === "frac" ? { w: v("mw"), n: v("mn"), d: v("md") } : { v: v("mv") };
   if (Object.values(inp).every(x => String(x).trim() === "")) return;
   const ok = SN_MATH.check(p, inp); Q.done = true;
+  markPick(p, inp);
   pxResult(ok);
   if (ok) { $("pxFb").innerHTML = `<span class="text-emerald-600 pop">⭕ 정답!</span>`; btn.disabled = true; setTimeout(pxNext, 600); return; }
   $("pxFb").innerHTML = `<span class="text-rose-600 pop">❌ 정답은 ${esc(SN_MATH.answerText(p))}</span>`;

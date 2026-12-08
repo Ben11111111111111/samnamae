@@ -808,8 +808,19 @@ function mathInputs(p) {
   if (p.fmt === "frac") return `<div class="flex items-center gap-3 justify-center">
       <div class="w-24">${box("mw", "자연수", "w-full")}<p class="text-[11px] text-slate-400 mt-1">없으면 비워요</p></div>
       <div class="w-28 flex flex-col items-center gap-1">${box("mn", "분자")}<div class="w-full h-1 bg-slate-700 rounded"></div>${box("md", "분모")}</div></div>`;
+  if (p.fmt === "pick") return `<input id="mv" type="hidden"><div class="grid grid-cols-3 gap-2">${(p.opts || []).map(o => `<button type="button" onclick="mathPick(this)" class="mPick bg-white border-2 border-violet-200 rounded-2xl py-4 text-xl font-black text-violet-700">${esc(o)}</button>`).join("")}</div>`;
   return box("mv", "", "w-full", p.fmt === "dec" ? "decimal" : "numeric");
 }
+// 보기 고르기 문제(진분수·가분수·대분수): 누르면 바로 채점 (과제·더 풀기 둘 다)
+function mathPick(b) {
+  if (b.disabled) return;
+  $("mv").value = b.textContent;
+  (document.getElementById("pxBtn") ? pxMathSubmit : mathSubmit)();
+}
+function markPick(p, inp) {
+  document.querySelectorAll(".mPick").forEach(b => { b.disabled = true; if (b.textContent === p.ans) b.classList.add("bg-emerald-100"); else if (b.textContent === inp.v) b.classList.add("bg-rose-100"); });
+}
+const fracHint = p => p.form === "mixed" ? "대분수로 써요: 자연수 칸과 분자·분모 칸을 모두 채워요." : p.form === "improper" ? "가분수로 써요: 자연수 칸은 비우고 분자·분모만 써요." : "";
 function renderMath() {
   mathSave(true);
   const p = curProb(), total = MA.probs.length;
@@ -821,7 +832,7 @@ function renderMath() {
         : `<p class="text-sm font-bold text-rose-600 mb-2">🔁 다시 풀기 · 남은 ${MA.queue.length + 1}개</p>`}
       <div class="bg-white rounded-3xl shadow-sm p-6 text-center mb-4"><p class="text-4xl font-black break-keep leading-snug">${esc(p.q)}${/\?$/.test(p.q) ? "" : " ="}</p></div>
       <div id="mIn">${mathInputs(p)}</div>
-      ${p.fmt === "frac" ? `<p class="text-xs text-slate-500 text-center mt-2">답이 자연수면 '자연수' 칸에만 써요. 약분 안 해도 같은 크기면 맞아요.</p>` : ""}
+      ${p.fmt === "frac" ? `<p class="text-xs text-slate-500 text-center mt-2">${fracHint(p) || "답이 자연수면 '자연수' 칸에만 써요. 약분 안 해도 같은 크기면 맞아요."}</p>` : ""}
       <div id="mFb" class="h-14 flex items-center justify-center font-black text-xl"></div>
       <button id="mBtn" onclick="mathSubmit()" class="w-full bg-violet-600 text-white font-black text-lg rounded-2xl py-4">확인</button>
       ${padHtml("t" + MA.t.id + "_" + MA.cur)}
@@ -838,6 +849,7 @@ function mathSubmit() {
   const inp = p.fmt === "divr" ? { q: v("mq"), r: v("mr") } : p.fmt === "frac" ? { w: v("mw"), n: v("mn"), d: v("md") } : { v: v("mv") };
   if (Object.values(inp).every(x => String(x).trim() === "")) return;
   const ok = SN_MATH.check(p, inp);
+  markPick(p, inp);
   const firstTry = !(MA.cur in MA.first);
   if (firstTry) MA.first[MA.cur] = ok;
   if (!ok && firstTry) noteWrong("math", p);

@@ -71,6 +71,27 @@ for (const [k, def] of Object.entries(M.KINDS)) {
       if ((m = p.q.match(/^비례식 (\d+) : (\d+) = (\d+) : □/))) ok(Number(m[1]) * p.ans === Number(m[2]) * Number(m[3]), tag);
       else if ((m = p.q.match(/^(\d+) → (\d+) : (\d+)로 비례배분/))) ok(Number(m[1]) * Number(m[2]) / (Number(m[2]) + Number(m[3])) === p.ans && Number.isInteger(p.ans), tag);
       else ok(false, tag);
+    } else if (k === "fracname") {
+      const m = p.q.match(/^(?:(\d+)과 )?(\d+)\/(\d+) → 어떤 분수일까요\?$/);
+      const kind = !m ? "" : m[1] ? "대분수" : Number(m[2]) < Number(m[3]) ? "진분수" : "가분수";
+      ok(m && p.ans === kind && p.opts.length === 3 && p.opts.includes(p.ans), tag);
+      if (m && m[1]) ok(Number(m[2]) < Number(m[3]), "대분수 분수 부분이 진분수 " + tag);
+      ok(M.check(p, { v: p.ans }) && !M.check(p, { v: p.opts.find(o => o !== p.ans) }) && !M.check(p, {}), "고르기 채점 " + tag);
+      ok(M.answerText(p) === p.ans, "고르기 정답 글자 " + tag);
+      continue;
+    } else if (k === "tomixed" || k === "toimproper") {
+      const v = k === "tomixed" ? (m => m && R(Number(m[1]), Number(m[2])))(p.q.match(/^(\d+)\/(\d+) → 대분수로 나타내면\?$/))
+                                : (m => m && R(Number(m[1]) * Number(m[3]) + Number(m[2]), Number(m[3])))(p.q.match(/^(\d+)과 (\d+)\/(\d+) → 가분수로 나타내면\?$/));
+      ok(v && v[0] * p.ans.d === p.ans.n * v[1] && p.ans.n > p.ans.d && p.ans.n % p.ans.d > 0, tag);
+      const mix = { w: Math.floor(p.ans.n / p.ans.d), n: p.ans.n % p.ans.d, d: p.ans.d }, imp = { n: p.ans.n, d: p.ans.d };
+      if (k === "tomixed") {
+        ok(M.check(p, mix) && !M.check(p, imp) && !M.check(p, { ...mix, n: mix.n + p.ans.d }) && !M.check(p, { ...mix, w: mix.w + 1 }), "대분수 채점 " + tag);
+        ok(M.answerText(p) === `${mix.w} ${mix.n}/${mix.d}`, "대분수 정답 글자 " + tag);
+      } else {
+        ok(M.check(p, imp) && M.check(p, { w: "", ...imp }) && !M.check(p, mix) && !M.check(p, { n: p.ans.n + 1, d: p.ans.d }), "가분수 채점 " + tag);
+        ok(M.answerText(p) === `${p.ans.n}/${p.ans.d}`, "가분수 정답 글자 " + tag);
+      }
+      continue;
     } else if (p.fmt === "divr") {
       const [a, b] = p.q.split(" ÷ ").map(Number);
       ok(Math.floor(a / b) === p.ans.q && a % b === p.ans.r && p.ans.r > 0, tag);

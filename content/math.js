@@ -1,6 +1,7 @@
 // 삼남매 앱: 학년별 산수 연산 문제 자동 만들기 + 채점
 // 문제 = { kind, q(보여 줄 식), fmt(답 칸 종류), ans }
-//   fmt: "int" 자연수 / "dec" 소수 / "frac" 분수(자연수·분자·분모 칸) / "divr" 몫·나머지
+//   fmt: "int" 자연수 / "dec" 소수 / "frac" 분수(자연수·분자·분모 칸) / "divr" 몫·나머지 / "pick" 보기 고르기(opts)
+//   form: "mixed" 대분수로 써야 정답 / "improper" 가분수로 써야 정답
 (function (root) {
   const ri = (a, b) => a + Math.floor(Math.random() * (b - a + 1));   // a~b 정수
   const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -59,6 +60,20 @@
       const d = ri(3, 12);
       if (Math.random() < 0.5) { const a = ri(1, d - 1), b = ri(1, d - a); return { q: `${a}/${d} + ${b}/${d}`, fmt: "frac", ans: red(a + b, d) }; }
       const a = ri(2, d - 1), b = ri(1, a - 1); return { q: `${a}/${d} − ${b}/${d}`, fmt: "frac", ans: red(a - b, d) };
+    } },
+    fracname: { grade: 3, label: "진분수·가분수·대분수 알아보기", make() {
+      const d = ri(2, 9), t = ri(0, 2), opts = ["진분수", "가분수", "대분수"];
+      if (t === 0) return { q: `${ri(1, d - 1)}/${d} → 어떤 분수일까요?`, fmt: "pick", opts, ans: "진분수" };
+      if (t === 1) return { q: `${ri(d, d * 3)}/${d} → 어떤 분수일까요?`, fmt: "pick", opts, ans: "가분수" };   // 분자=분모(예: 5/5)도 가분수
+      return { q: `${mixedText(ri(1, 5), ri(1, d - 1), d)} → 어떤 분수일까요?`, fmt: "pick", opts, ans: "대분수" };
+    } },
+    tomixed: { grade: 3, label: "가분수를 대분수로 나타내기", make() {
+      const d = ri(2, 9), w = ri(1, 5); let r; do r = ri(1, d - 1); while (gcd(r, d) !== 1);
+      return { q: `${w * d + r}/${d} → 대분수로 나타내면?`, fmt: "frac", form: "mixed", ans: { n: w * d + r, d } };
+    } },
+    toimproper: { grade: 3, label: "대분수를 가분수로 나타내기", make() {
+      const d = ri(2, 9), w = ri(1, 5); let r; do r = ri(1, d - 1); while (gcd(r, d) !== 1);
+      return { q: `${mixedText(w, r, d)} → 가분수로 나타내면?`, fmt: "frac", form: "improper", ans: { n: w * d + r, d } };
     } },
     // ---------- 초4 ----------
     place: { grade: 4, label: "큰 수 자리값", make() {
@@ -222,18 +237,21 @@
     return out;
   }
 
-  // 채점: 입력 { v } / 분수 { w, n, d } / 나눗셈 { q, r }
+  // 채점: 입력 { v } / 분수 { w, n, d } / 나눗셈 { q, r } / 고르기 { v: 고른 말 }
   const numOf = s => { const t = String(s ?? "").replace(/,/g, "").trim(); return t === "" || !/^-?\d*\.?\d+$/.test(t) ? null : t; };
   function check(p, inp) {
     inp = inp || {};
     if (p.fmt === "int") { const t = numOf(inp.v); return t !== null && Number(t) === Number(p.ans); }
     if (p.fmt === "dec") { const t = numOf(inp.v); return t !== null && Math.abs(Number(t) - Number(p.ans)) < 1e-9; }
+    if (p.fmt === "pick") return String(inp.v ?? "") === p.ans;
     if (p.fmt === "divr") return Number(numOf(inp.q)) === p.ans.q && Number(numOf(inp.r) ?? 0) === p.ans.r && numOf(inp.q) !== null;
     if (p.fmt === "frac") {
       const w = Number(numOf(inp.w) ?? 0), n = numOf(inp.n), d = numOf(inp.d);
       if (n === null && d === null) return p.ans.d === 1 && w === p.ans.n;   // 자연수 답
       if (n === null || d === null || Number(d) === 0) return false;
       if (p.reduce && (gcd(Number(n), Number(d)) !== 1 || w)) return false;   // 약분 문제는 기약분수로 써야 정답
+      if (p.form === "mixed" && !(w >= 1 && Number(n) >= 1 && Number(n) < Number(d))) return false;   // 대분수로 써야 정답
+      if (p.form === "improper" && (w || Number(n) < Number(d))) return false;   // 가분수로 써야 정답
       const tn = w * Number(d) + Number(n), td = Number(d);
       return tn * p.ans.d === p.ans.n * td;   // 같은 크기면 정답 (약분 안 해도 맞음)
     }
@@ -241,7 +259,7 @@
   }
   function answerText(p) {
     if (p.fmt === "divr") return `몫 ${p.ans.q}, 나머지 ${p.ans.r}`;
-    if (p.fmt === "frac") return fracText(p.ans);
+    if (p.fmt === "frac") return p.form === "improper" ? `${p.ans.n}/${p.ans.d}` : fracText(p.ans);
     return String(p.ans);
   }
   root.SN_MATH = { KINDS, DEFAULT_KINDS, makeSet, check, answerText, fracText, _red: red, _decStr: decStr };

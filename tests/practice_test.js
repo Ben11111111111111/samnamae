@@ -54,6 +54,9 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
     const p = S.mode === "px" ? PX.q.p : curProb();
     const set = (id, v) => { const e = document.getElementById(id); if (e) e.value = String(v); };
     if (p.fmt === "divr") { set("mq", p.ans.q + (w ? 1 : 0)); set("mr", p.ans.r); }
+    else if (p.fmt === "pick") set("mv", w ? p.opts.find(o => o !== p.ans) : p.ans);
+    else if (p.form === "mixed") { set("mw", Math.floor(p.ans.n / p.ans.d)); set("mn", p.ans.n % p.ans.d + (w ? 1 : 0)); set("md", p.ans.d); }
+    else if (p.form === "improper") { set("mn", p.ans.n + (w ? 1 : 0)); set("md", p.ans.d); }
     else if (p.fmt === "frac") { if (p.ans.d === 1) set("mw", p.ans.n + (w ? 1 : 0)); else { set("mn", p.ans.n + (w ? 1 : 0)); set("md", p.ans.d); } }
     else set("mv", w ? String(Number(p.ans) + 1) : String(p.ans));
   }, !!wrong);
@@ -179,13 +182,48 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   for (let i = 0; i < 3; i++) { await fillMath(); await page.evaluate(() => pxMathSubmit()); await W(800); }
   ok(await page.evaluate(() => PX.right === 3 && PX.total === 4), "수학 더 풀기 4문제 (3개 맞힘)");
   // 10문제 중 7개만 맞히면 포인트 없음 (막 눌러서 모으기 막기)
+  const nN0 = await page.evaluate(() => FAKE_DB.wrong_notes.length);
   for (let i = 0; i < 6; i++) {
     const w = i < 2;
     await fillMath(w); await page.evaluate(() => pxMathSubmit()); await W(w ? 200 : 800);
     if (w) { await page.evaluate(() => pxMathSubmit()); await W(300); }
   }
   ok(await page.evaluate(() => PX.total === 10 && PX.right === 7 && PX.bT === 0) && !(await db()).points.some(p => p.reason === "더 풀기 보상 (2)"), "더 풀기 10문제 중 7개: 포인트 없음 (8개 이상이어야)");
-  await page.evaluate(() => { FAKE_DB.wrong_notes.splice(-2); });   // 아래 오답노트 개수 맞추려고 방금 틀린 2개는 빼요
+  await page.evaluate(n => { FAKE_DB.wrong_notes.splice(n); }, nN0);   // 아래 오답노트 개수 맞추려고 방금 틀린 2개는 빼요
+  await page.evaluate(() => pxLeave()); await W(600);
+
+  // ---------- 🍕 진분수·가분수·대분수 / 가분수↔대분수 ----------
+  ok(await page.evaluate(() => ["fracname", "tomixed", "toimproper"].every(k => FRAC_KINDS().includes(k) && SN_MATH.KINDS[k].grade === 3)), "새 분수 문제 3종류 (초3, 분수만 모아서에도 들어감)");
+  const nN1 = await page.evaluate(() => FAKE_DB.wrong_notes.length);
+  await page.selectOption("#pxKind", "fracname"); await page.click("#pxMaBtn"); await W(500);
+  t = await text();
+  ok(/어떤 분수일까요\?/.test(t) && (await page.$$(".mPick")).length === 3 && !/어떤 분수일까요\? =/.test(t), "진분수·가분수·대분수 고르기 버튼 3개");
+  await shot("36b_frac_name");
+  const pAns = await page.evaluate(() => PX.q.p.ans);
+  await page.click(`.mPick >> text=${pAns}`); await W(150);
+  ok(/정답!/.test(await text()) && await page.evaluate(() => [...document.querySelectorAll(".mPick")].every(b => b.disabled)), "맞는 버튼 누르면 바로 정답 (" + pAns + ")");
+  await W(700);
+  const pBad = await page.evaluate(() => PX.q.p.opts.find(o => o !== PX.q.p.ans));
+  await page.click(`.mPick >> text=${pBad}`); await W(200);
+  ok(new RegExp("정답은 " + await page.evaluate(() => PX.q.p.ans)).test(await text()), "틀린 버튼 누르면 정답 보여 줌");
+  await page.evaluate(() => pxMathSubmit()); await W(300);
+  await page.evaluate(() => { PX.kinds = ["tomixed"]; pxNext(); }); await W(200);
+  ok(/대분수로 나타내면\?/.test(await text()) && /자연수 칸과 분자·분모 칸을 모두/.test(await text()), "가분수 → 대분수 문제와 안내");
+  await page.evaluate(() => { const p = PX.q.p; $("mn").value = p.ans.n; $("md").value = p.ans.d; pxMathSubmit(); }); await W(200);
+  ok(/정답은 \d+ \d+\/\d+/.test(await text()), "가분수 그대로 쓰면 오답, 정답은 대분수로 보여 줌");
+  await page.evaluate(() => pxMathSubmit()); await W(300);
+  await fillMath(); await page.evaluate(() => pxMathSubmit()); await W(200);
+  ok(/정답!/.test(await text()), "대분수로 쓰면 정답");
+  await W(600);
+  await page.evaluate(() => { PX.kinds = ["toimproper"]; pxNext(); }); await W(200);
+  ok(/가분수로 나타내면\?/.test(await text()) && /자연수 칸은 비우고/.test(await text()), "대분수 → 가분수 문제와 안내");
+  await shot("36c_to_improper");
+  await fillMath(); await page.evaluate(() => pxMathSubmit()); await W(200);
+  ok(/정답!/.test(await text()), "가분수로 쓰면 정답");
+  await W(600);
+  ok(await page.evaluate(() => PX.total === 5 && PX.right === 3), "새 분수 문제 5개 중 3개 맞힘");
+  ok(await page.evaluate(n => (ns => ns.length >= 1 && ns.every(n => n.data.kind === "fracname" ? n.data.opts.length === 3 : n.data.form === "mixed"))(FAKE_DB.wrong_notes.slice(n)), nN1), "오답노트에 고르기 보기·대분수 조건도 저장");
+  await page.evaluate(n => { FAKE_DB.wrong_notes.splice(n); }, nN1);
   await page.evaluate(() => pxLeave()); await W(600);
 
   // ---------- 📒 오답노트 시험 ----------
@@ -254,7 +292,7 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   // ---------- 👨 아빠 화면 ----------
   await page.evaluate(async () => { localStorage.setItem("fake_sess", "dad@x"); await afterLogin(); }); await W(700);
   t = await text();
-  ok(/더 풀기/.test(t) && /영어 10\/10/.test(t) && /수학 7\/10/.test(t) && /오답 0개/.test(t), "아빠 오늘: 더 풀기 푼 문제·오답 수 " + ((t.match(/💪 더 풀기.{0,80}/) || [""])[0]));
+  ok(/더 풀기/.test(t) && /영어 10\/10/.test(t) && /수학 10\/15/.test(t) && /오답 0개/.test(t), "아빠 오늘: 더 풀기 푼 문제·오답 수 " + ((t.match(/💪 더 풀기.{0,80}/) || [""])[0]));
   await shot("39_parent_today");
   await page.evaluate(() => { S.ptab = "set"; renderParent(); }); await W(200);
   ok(await page.$("#sHg") !== null, "과제 설정: 한글 발음 켜기/끄기");
