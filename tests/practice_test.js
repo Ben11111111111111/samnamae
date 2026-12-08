@@ -31,7 +31,7 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
     window.FAKE_DB = {
       kids: [{ id: 1, name: "김두리", grade: 4, sort: 0, created_at: new Date().toISOString() }],
       kid_settings: [{ kid_id: 1, en_book: "builtin:4", en_per_day: 10, math_kinds: ["mul32", "fracadd"], math_count: 5, read_on: true, rest_days: "", show_hangul: true }],
-      family_settings: [{ id: 1, pt_subject: 1, pt_bonus: 1, goal: 50, gift_note: "", extra_cap: 3, miss_ok_pct: 10 }],
+      family_settings: [{ id: 1, pt_subject: 1, pt_bonus: 1, goal: 50, gift_note: "", extra_cap: 3, miss_ok_pct: 10, gift_won: 2000 }],
       tasks: [], points: [], study_log: [], game_scores: [], wrong_notes: [], practice_log: [],
     };
     localStorage.setItem("fake_sess", "family@samnamae.example.com"); localStorage.setItem("sn_kid", "1");
@@ -238,9 +238,14 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
     r.push(w(), !document.getElementById("giftReady") && /20P 남음/.test(document.body.innerText));
     S.points = [{ kid_id: S.kid.id, day: today(), reason: "t", amount: 100 }]; await renderKidHome();
     r.push(w(), /선물 2개 받을 수 있어요/.test(document.body.innerText));
+    // 선물 금액: 56P 모았고 선물로 50P 뺐어도 "지금까지 2천원 획득"
+    S.points = [{ kid_id: S.kid.id, day: today(), reason: "t", amount: 56 }, { kid_id: S.kid.id, day: today(), reason: "선물 지급 −50P", amount: -50 }]; await renderKidHome();
+    const gw = document.getElementById("giftWon"); r.push(gw ? gw.innerText.replace(/\s+/g, " ") : "없음");
+    S.points = [{ kid_id: S.kid.id, day: today(), reason: "t", amount: 125 }]; await renderKidHome();
+    r.push(/지금까지 4천원 획득/.test(document.getElementById("giftWon").innerText), [wonTxt(2000), wonTxt(12000), wonTxt(10000), wonTxt(2500)].join("/"));
     S.points = keep; S.fam.goal = g; await renderKidHome(); return r.join();
   });
-  ok(bar === "12%,true,true,60%,true,0%,true", "선물 바: 56P면 선물 알림 + 다음 선물까지 44P(12%) · 30P면 60% · 100P면 선물 2개 " + bar);
+  ok(bar === "12%,true,true,60%,true,0%,true,50P마다 2천원 상당 선물! 💰 지금까지 2천원 획득,true,2천원/1만 2천원/1만원/2,500원", "선물 바: 56P면 선물 알림 + 다음 선물까지 44P(12%) · 30P면 60% · 100P면 선물 2개 " + bar);
 
   // ---------- 한글 발음 끄기 · 로켓 분수 ----------
   ok(await page.evaluate(() => { S.settings[1].show_hangul = false; const a = HG("apple"); S.settings[1].show_hangul = true; return a === "" && HG("apple") !== ""; }), "아빠가 한글 발음을 끄면 안 보임");
@@ -256,6 +261,9 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   await page.evaluate(() => { document.getElementById("sHg").checked = false; saveSettings(1); }); await W(300);
   ok((await db()).kid_settings[0].show_hangul === false, "한글 발음 끄기 저장");
   await page.evaluate(() => { S.ptab = "gift"; renderParent(); }); await W(200);
+  ok(/지금까지 2천원 획득|지금까지 0원 획득/.test(await text()), "아빠 화면: 아이별 지금까지 획득 금액");
+  await page.fill("#fWon", "3000"); await page.evaluate(() => saveFam()); await W(300);
+  ok((await db()).family_settings[0].gift_won === 3000 && await page.evaluate(() => wonTxt(giftWon())) === "3천원", "선물 금액 3천원으로 바꾸기 저장");
   await page.fill("#fExtra", "5"); await page.evaluate(() => saveFam()); await W(300);
   ok((await db()).family_settings[0].extra_cap === 5, "추가 포인트 한도 바꾸기 저장");
   ok(await page.evaluate(() => [needRight(20), needRight(10), needRight(5), passOf(18, 20), passOf(17, 20)].join()) === "18,9,5,true,false", "기본 통과 기준: 10%까지 틀려도 통과");

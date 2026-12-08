@@ -312,6 +312,12 @@ async function getBookWords(key) {
   return (bookCache[key] = list);
 }
 const totalPoints = (kidId, pts = S.points) => num(pts.filter(p => p.kid_id === kidId).reduce((a, p) => a + num(p.amount), 0));
+// 🎁 선물 금액: 목표 포인트마다 ○원 상당 선물 (아빠 화면에서 바꿈, 기본 2천원)
+const giftWon = () => (S.fam && S.fam.gift_won != null ? Math.max(0, num(S.fam.gift_won)) : 2000);
+const wonTxt = w => { w = Math.round(num(w)); if (w % 1000 || !w) return w.toLocaleString("ko-KR") + "원"; const man = Math.floor(w / 10000), ch = (w % 10000) / 1000; return (man ? man + "만" : "") + (man && ch ? " " : "") + (ch ? ch + "천" : "") + "원"; };
+// 지금까지 모은 포인트(선물로 뺀 건 빼지 않음)로 얻은 선물 금액
+const earnedPts = (kidId, pts = S.points) => num(pts.filter(p => p.kid_id === kidId && !/^선물 지급/.test(p.reason || "")).reduce((a, p) => a + num(p.amount), 0));
+const earnedWon = (kidId, pts = S.points) => { const g = num(S.fam.goal) || 50; return Math.floor(Math.max(0, earnedPts(kidId, pts)) / g + 1e-9) * giftWon(); };
 
 // =====================================================================
 // 아이 화면
@@ -441,6 +447,7 @@ async function renderKidHome() {
         <div class="flex justify-between text-sm font-bold mb-2"><span>🎁 ${gifts ? "다음 선물까지" : "선물까지"}</span><span class="text-indigo-700">${toNext}P 남음</span></div>
         ${gifts ? `<p id="giftReady" class="text-sm font-black text-pink-600 bg-pink-50 rounded-xl px-3 py-2 mb-2">🎉 선물 ${gifts > 1 ? gifts + "개 " : ""}받을 수 있어요! 아빠에게 말해요</p>` : ""}
         <div class="h-4 bg-slate-100 rounded-full overflow-hidden"><div class="h-4 bg-gradient-to-r from-amber-400 to-pink-500 rounded-full" style="width:${pct}%"></div></div>
+        ${giftWon() ? `<div id="giftWon" class="flex items-center justify-between gap-2 mt-2 text-xs font-bold"><span class="text-slate-500">${goal}P마다 ${wonTxt(giftWon())} 상당 선물!</span><span class="text-emerald-700 bg-emerald-50 rounded-full px-2.5 py-1 shrink-0">💰 지금까지 ${wonTxt(earnedWon(kid.id))} 획득</span></div>` : ""}
         ${S.fam.gift_note ? `<p class="text-xs text-slate-500 mt-2">선물: ${esc(S.fam.gift_note)}</p>` : ""}
       </div>
       ${studyCard()}
@@ -1163,7 +1170,7 @@ function pGift() {
   const f = S.fam, goal = num(f.goal) || 50;
   return `<div class="space-y-3">
     ${S.kids.map(k => { const tot = totalPoints(k.id); return `<div class="bg-white rounded-2xl shadow-sm p-4">
-      <div class="flex items-center gap-3">${avatar(k, S.photoUrls[k.photo] || "", "w-11 h-11")}<div class="flex-1"><p class="font-black">${esc(k.name)}</p><p class="text-sm"><b class="text-indigo-700 text-lg">${tot}P</b> / 목표 ${goal}P</p></div>
+      <div class="flex items-center gap-3">${avatar(k, S.photoUrls[k.photo] || "", "w-11 h-11")}<div class="flex-1"><p class="font-black">${esc(k.name)}</p><p class="text-sm"><b class="text-indigo-700 text-lg">${tot}P</b> / 목표 ${goal}P</p>${giftWon() ? `<p class="text-xs font-bold text-emerald-700">💰 지금까지 ${wonTxt(earnedWon(k.id))} 획득</p>` : ""}</div>
         <button onclick="giveGift(${k.id})" class="text-sm font-bold rounded-xl px-3 py-2 ${tot >= goal ? "bg-pink-500 text-white" : "bg-slate-100 text-slate-500"}">🎁 선물 주기</button></div>
       <div class="h-2 bg-slate-100 rounded-full mt-3"><div class="h-2 bg-gradient-to-r from-amber-400 to-pink-500 rounded-full" style="width:${Math.min(100, Math.round(tot / goal * 100))}%"></div></div>
       <div class="mt-3 bg-amber-50 rounded-xl p-3"><p class="text-sm font-black text-amber-800 mb-2">⭐ 보너스 포인트 주기</p>
@@ -1176,6 +1183,8 @@ function pGift() {
       <label class="flex items-center justify-between">과목 하나 끝낼 때 <input id="fSub" type="number" step="0.5" value="${num(f.pt_subject)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       <label class="flex items-center justify-between">그날 과제 모두 끝내면 보너스 <input id="fBon" type="number" step="0.5" value="${num(f.pt_bonus)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       <label class="flex items-center justify-between">선물 목표 포인트 <input id="fGoal" type="number" value="${goal}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
+      ${"gift_won" in f ? `<label class="flex items-center justify-between">목표 포인트마다 선물 금액 (원) <input id="fWon" type="number" step="500" min="0" value="${giftWon()}" class="w-24 border rounded-xl px-2 py-2 text-right"></label>
+      <p class="text-xs text-slate-500 -mt-1">아이 화면에 "${goal}P마다 ${wonTxt(giftWon())} 상당 선물 · 지금까지 ○원 획득"으로 보여요. 0이면 안 보여요.</p>` : `<p class="text-xs text-slate-500">선물 금액: ${goal}P마다 ${wonTxt(giftWon())} (바꾸려면 sql/update_gift.sql을 한 번 실행)</p>`}
       ${"miss_ok_pct" in f ? `<label class="flex items-center justify-between">시험 통과: 틀려도 되는 비율 (%) <input id="fMiss" type="number" step="1" min="0" max="100" value="${missOk()}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>
       <p class="text-xs text-slate-500 -mt-1">영어 단어 시험·오답노트 시험에 똑같이 써요. 지금: 20문제 중 ${needRight(20)}개, 10문제 중 ${needRight(10)}개 이상 맞히면 통과</p>` : ""}
       ${S.practiceDb ? `<label class="flex items-center justify-between">더 풀기·오답노트 하루 추가 포인트 한도 <input id="fExtra" type="number" step="1" min="0" value="${num(f.extra_cap)}" class="w-20 border rounded-xl px-2 py-2 text-right"></label>` : ""}
@@ -1187,6 +1196,7 @@ function pGift() {
 async function saveFam() {
   try {
     const row = { pt_subject: num($("fSub").value), pt_bonus: num($("fBon").value), goal: Math.max(1, num($("fGoal").value)), gift_note: $("fNote").value.trim() };
+    if ($("fWon")) row.gift_won = Math.max(0, Math.round(num($("fWon").value)));
     if ($("fMiss")) row.miss_ok_pct = Math.max(0, Math.min(100, Math.round(num($("fMiss").value))));
     if (S.practiceDb && $("fExtra")) row.extra_cap = Math.max(0, Math.min(20, num($("fExtra").value)));
     await q(db.from("family_settings").update(row).eq("id", 1), "포인트 규칙 저장");
