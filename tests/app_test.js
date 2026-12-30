@@ -184,6 +184,8 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   await click("text=홈으로");
 
   // ===== 5) 수학: 처음 2문제 틀리고 → 다시 풀어서 끝
+  ok(await page.evaluate(() => S.tasks.find(x => x.subject === "math").spec.story === 30) && /식 세우기 6문제 \+ 연산 14문제/.test(await text()), "새 과제: 20문제 중 30%(6문제)는 식 세우기");
+  await page.evaluate(() => S.tasks.forEach(x => { if (x.subject === "math") x.spec.story = 0; }));   // 여기서는 연산만 (식 세우기는 story_test.js)
   await page.click("#todayList button:nth-child(2)"); await page.waitForTimeout(300);
   ok(/수학 연산/.test(await text()), "수학 화면");
   await shot("05_math");
@@ -299,7 +301,7 @@ const addDays = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t
   await click("text=💾 저장"); await page.waitForTimeout(300);
   await save();
   const ns = state.db.kid_settings.find(s => s.kid_id === yw.id);
-  ok(ns.en_per_day === 15 && !ns.math_kinds.includes("percent") && ns.rest_days === "일", "과제 설정 저장 (단어 15개, 백분율 빼기, 일요일 쉼)");
+  ok(ns.en_per_day === 15 && !ns.math_kinds.includes("percent") && ns.rest_days === "일" && ns.math_kinds.includes("story:30"), "과제 설정 저장 (단어 15개, 백분율 빼기, 일요일 쉼)");
   await click("text=🎁 포인트·선물");
   await page.fill("#fGoal", "4"); await page.fill("#fNote", "보드게임"); await click("text=💾 저장");
   await page.waitForTimeout(300);

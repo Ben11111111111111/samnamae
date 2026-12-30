@@ -30,7 +30,7 @@ const T0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
     window.FAKE_FAMILY = ["fam"]; window.FAKE_PARENTS = ["dad"];
     window.FAKE_DB = {
       kids: [{ id: 1, name: "김두리", grade: 4, sort: 0, created_at: new Date().toISOString() }],
-      kid_settings: [{ kid_id: 1, en_book: "builtin:4", en_per_day: 10, math_kinds: ["mul32", "fracadd"], math_count: 5, read_on: true, rest_days: "", show_hangul: true }],
+      kid_settings: [{ kid_id: 1, en_book: "builtin:4", en_per_day: 10, math_kinds: ["mul32", "fracadd", "story:0"], math_count: 5, read_on: true, rest_days: "", show_hangul: true }],
       family_settings: [{ id: 1, pt_subject: 1, pt_bonus: 1, goal: 50, gift_note: "", extra_cap: 3, miss_ok_pct: 10, gift_won: 2000 }],
       tasks: [], points: [], study_log: [], game_scores: [], wrong_notes: [], practice_log: [],
     };

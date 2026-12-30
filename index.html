@@ -27,6 +27,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
   <script src="config.js"></script>
   <script src="content/math.js"></script>
+  <script src="content/story.js"></script>
   <script src="content/words.js"></script>
   <script src="content/reading.js"></script>
   <script src="content/reading_more3.js"></script>
@@ -35,6 +36,7 @@
   <script src="content/play.js"></script>
   <script src="content/hangul.js"></script>
   <script src="content/practice.js"></script>
+  <script src="content/story_ui.js"></script>
   <style>
     html, body { -webkit-tap-highlight-color: transparent; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; background: #f1f5f9; }
@@ -375,7 +377,7 @@ async function ensureTasks(kid, st) {
     // 수학
     const kinds = (st.math_kinds || []).filter(k => window.SN_MATH && SN_MATH.KINDS[k]);
     if (kinds.length && Number(st.math_count) > 0 && !have.has(d + "|math")) {
-      rows.push({ kid_id: kid.id, day: d, subject: "math", spec: { kinds, count: Number(st.math_count) } });
+      rows.push({ kid_id: kid.id, day: d, subject: "math", spec: { kinds, count: Number(st.math_count), story: SN_STORY.pctOf(st.math_kinds) } });
     }
     // 국어
     const R = (window.SN_READING || {})[g] || [];
@@ -389,10 +391,17 @@ async function ensureTasks(kid, st) {
   if (rows.length) await q(db.from("tasks").upsert(rows, { onConflict: "kid_id,day,subject", ignoreDuplicates: true }), "오늘 과제 만들기");
 }
 
+// 수학 과제 중 식 세우기(서술형) 문제 수 (예전에 만든 과제는 지금 설정대로, 이미 끝낸 과제는 그때 푼 수)
+function storyCount(t) {
+  const s = t.spec || {};
+  if (t.status !== "todo") return ((t.detail || {}).story || {}).n || 0;
+  const pct = s.story != null ? s.story : SN_STORY.pctOf(((S.settings || {})[t.kid_id] || {}).math_kinds);
+  return SN_STORY.countOf(Number(s.count) || 20, pct);
+}
 function taskLabel(t) {
   const s = t.spec || {};
   if (t.subject === "en") return `${esc(s.bookName || bookName(s.book))} ${s.start}~${s.end}번 (${s.end - s.start + 1}개)`;
-  if (t.subject === "math") return `연산 ${s.count}문제 · ${(s.kinds || []).map(k => SN_MATH.KINDS[k] ? SN_MATH.KINDS[k].label.replace(/\s*\(.*\)$/, "") : k).slice(0, 2).join(", ")}${(s.kinds || []).length > 2 ? " 등" : ""}`;
+  if (t.subject === "math") return `${storyCount(t) ? `✏️ 식 세우기 ${storyCount(t)}문제 + ` : ""}연산 ${s.count - storyCount(t)}문제 · ${(s.kinds || []).map(k => SN_MATH.KINDS[k] ? SN_MATH.KINDS[k].label.replace(/\s*\(.*\)$/, "") : k).slice(0, 2).join(", ")}${(s.kinds || []).length > 2 ? " 등" : ""}`;
   if (t.subject === "read") return `지문 읽고 4문제 · ${esc(s.title || "")}`;
   return "";
 }
@@ -761,18 +770,20 @@ function enRetry() { E.phase = "cards"; E.i = 0; E.seen = new Set([0]); renderEn
 let MA = null;
 function startMath(t) {
   const s = t.spec || {};
-  const probs = SN_MATH.makeSet(s.kinds, s.count || 20);
+  const nSt = storyCount(t), g = contentGrade(S.kid.grade, SN_MATH.DEFAULT_KINDS);
+  const probs = SN_STORY.mix(SN_MATH.makeSet(s.kinds, (s.count || 20) - nSt), SN_STORY.makeSet(nSt, g, SN_STORY.stateOf(S.tasks, g).lv));
   if (!probs.length) return toast("문제를 만들지 못했어요. 아빠에게 말해 줘요.");
   MA = { t, probs, queue: probs.map((_, i) => i), round: 1, first: {}, t0: Date.now(), cur: null, wrongNow: [] };
   const sv = PROG.get(t.id);
   if (sv && sv.kind === "math" && Array.isArray(sv.probs) && sv.probs.length && Array.isArray(sv.queue)) {
-    MA = { t, probs: sv.probs, queue: sv.queue, round: sv.round || 1, first: sv.first || {}, t0: Date.now() - (sv.el || 0), cur: null, wrongNow: sv.wrongNow || [], redo: sv.redo || {} };
+    MA = { t, probs: sv.probs, queue: sv.queue, round: sv.round || 1, first: sv.first || {}, t0: Date.now() - (sv.el || 0), cur: null, wrongNow: sv.wrongNow || [], redo: sv.redo || {}, sl: sv.sl || {} };
     toast(MA.round === 1 ? `지난번에 풀던 ${MA.probs.length - MA.queue.length + 1}번 문제부터 이어서 해요 👍` : "지난번에 풀던 다시 풀기부터 이어서 해요 👍");
   }
   nextMath();
 }
 // 다시 풀기에서는 같은 종류의 새 숫자 문제를 내요 (보여 준 정답을 베껴 쓰지 못하게)
 function freshLike(p) {
+  if (p.fmt === "story") return SN_STORY.fresh(p);
   for (let k = 0; k < 8; k++) { const n = SN_MATH.makeSet([p.kind], 1)[0]; if (n && n.q !== p.q) return n; }
   return SN_MATH.makeSet([p.kind], 1)[0] || p;
 }
@@ -790,7 +801,7 @@ function nextMath() {
   renderMath();
 }
 function mathSave(withCur) {
-  PROG.set(MA.t.id, { kind: "math", probs: MA.probs, queue: withCur && MA.cur != null ? [MA.cur, ...MA.queue] : MA.queue, round: MA.round, first: MA.first, wrongNow: MA.wrongNow, redo: MA.redo || {}, el: Date.now() - MA.t0 });
+  PROG.set(MA.t.id, { kind: "math", probs: MA.probs, queue: withCur && MA.cur != null ? [MA.cur, ...MA.queue] : MA.queue, round: MA.round, first: MA.first, wrongNow: MA.wrongNow, redo: MA.redo || {}, sl: MA.sl || {}, el: Date.now() - MA.t0 });
 }
 function renderMathRound() {
   mathSave(false);
@@ -822,6 +833,7 @@ function markPick(p, inp) {
 }
 const fracHint = p => p.form === "mixed" ? "대분수로 써요: 자연수 칸과 분자·분모 칸을 모두 채워요." : p.form === "improper" ? "가분수로 써요: 자연수 칸은 비우고 분자·분모만 써요." : "";
 function renderMath() {
+  if (curProb().fmt === "story") return renderStory();
   mathSave(true);
   const p = curProb(), total = MA.probs.length;
   const doneN = MA.round === 1 ? total - MA.queue.length - 1 : null;
@@ -863,15 +875,16 @@ async function mathDone() {
   const total = MA.probs.length, score = Object.values(MA.first).filter(Boolean).length;
   const kinds = {};
   MA.probs.forEach((p, i) => { const k = kinds[p.kind] || (kinds[p.kind] = [0, 0]); k[1]++; if (MA.first[i]) k[0]++; });
-  const secs = Math.round((Date.now() - MA.t0) / 1000);
+  const secs = Math.round((Date.now() - MA.t0) / 1000), story = storyResult();
   PROG.del(MA.t.id); padDrop("t" + MA.t.id + "_");
   view(`${topBar(MA.t, "수학 연산 결과")}
     <div class="px-4 pb-8 text-center"><div class="text-6xl mt-4 pop">🏆</div>
       <p class="text-3xl font-black mt-2">처음에 ${score} / ${total} 맞힘</p>
       <p class="text-slate-500 font-bold mt-1">걸린 시간 ${Math.floor(secs / 60)}분 ${secs % 60}초 · 틀린 문제도 모두 다시 풀었어요!</p>
-      <div class="bg-white rounded-2xl shadow-sm p-4 mt-5 text-left text-sm">${Object.entries(kinds).map(([k, [r, n]]) => `<div class="flex justify-between py-1"><span>${esc(SN_MATH.KINDS[k].label)}</span><b>${r}/${n}</b></div>`).join("")}</div>
+      ${storyResultHtml(story)}
+      <div class="bg-white rounded-2xl shadow-sm p-4 mt-5 text-left text-sm">${Object.entries(kinds).map(([k, [r, n]]) => `<div class="flex justify-between py-1"><span>${esc(mathLabel(k))}</span><b>${r}/${n}</b></div>`).join("")}</div>
       <button onclick="backHome()" class="w-full mt-6 bg-violet-600 text-white font-black text-lg rounded-2xl py-4">홈으로</button></div>`);
-  try { await finishTask(MA.t, { score, total, secs, detail: { kinds } }); } catch (e) { fail(e); }
+  try { await finishTask(MA.t, { score, total, secs, detail: { kinds, ...(story ? { story } : {}) } }); } catch (e) { fail(e); }
 }
 
 // ---------------- 국어: 비문학 지문 읽고 4문제 ----------------
@@ -1070,8 +1083,9 @@ function pWeak() {
     ${(() => { const ns = (S.allNotes || []).filter(n => n.kid_id === k.id).sort((a, b) => b.miss - a.miss);
       return `<div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">📒 오답노트 (아직 못 고친 것 ${ns.length}개)</p>${ns.length ? ns.slice(0, 20).map(n => { const d = n.data || {};
         return `<div class="flex justify-between gap-2 text-sm py-1"><span class="break-keep">${n.subject === "en" ? `🔤 <b>${esc(d.en)}</b> ${esc(d.ko)}` : `🔢 ${esc(d.q)} = <b>${esc(d.fmt ? SN_MATH.answerText(d) : "")}</b>`}</span><span class="text-rose-600 font-bold shrink-0">${n.miss}번</span></div>`; }).join("") : `<p class="text-sm text-slate-400">${S.practiceDb ? "오답노트가 비어 있어요." : "오답노트를 쓰려면 Supabase에 update_practice.sql을 한 번 실행해야 해요."}</p>`}</div>`; })()}
+    ${storyParentHtml(k, S.tasks.filter(t => t.kid_id === k.id))}
     <div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">🔤 자주 틀린 영단어 (30일)</p>${ww.length ? ww.map(([w, n]) => `<div class="flex justify-between text-sm py-1"><b>${esc(w)}</b><span class="text-rose-600 font-bold">${n}번</span></div>`).join("") : `<p class="text-sm text-slate-400">아직 틀린 단어가 없어요.</p>`}</div>
-    <div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">🔢 연산 종류별 처음 정답률</p>${mm.length ? mm.map(([kk, r, n]) => `<div class="text-sm py-1"><p class="mb-1">${esc((SN_MATH.KINDS[kk] || {}).label || kk)}</p>${bar(r, n)}</div>`).join("") : `<p class="text-sm text-slate-400">아직 기록이 없어요.</p>`}</div>
+    <div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">🔢 연산 종류별 처음 정답률</p>${mm.length ? mm.map(([kk, r, n]) => `<div class="text-sm py-1"><p class="mb-1">${esc(mathLabel(kk))}</p>${bar(r, n)}</div>`).join("") : `<p class="text-sm text-slate-400">아직 기록이 없어요.</p>`}</div>
     <div class="bg-white rounded-2xl shadow-sm p-4"><p class="font-black mb-2">📖 독해 유형별 정답률</p>${Object.keys(rt).length ? Object.keys(READ_TYPE).filter(ty => rt[ty]).map(ty => `<div class="text-sm py-1"><p class="mb-1">${READ_TYPE[ty]}</p>${bar(rt[ty][0], rt[ty][1])}</div>`).join("") : `<p class="text-sm text-slate-400">아직 기록이 없어요.</p>`}</div>
   </div>`;
 }
@@ -1094,7 +1108,10 @@ function pSet() {
       ${[3, 4, 5, 6].map(g => `<p class="text-xs font-bold text-slate-500 mt-2 mb-1">초${g} 수준 ${String(k.grade) === String(g) || contentGrade(k.grade) === String(g) ? "· 이 아이 학년" : ""}</p>
         <div class="grid gap-1">${(byG[g] || []).map(([kk, v]) => `<label class="flex items-center gap-2"><input type="checkbox" class="sKind w-5 h-5" value="${kk}" ${kinds.includes(kk) ? "checked" : ""}>${esc(v.label)}</label>`).join("")}</div>`).join("")}
       <label class="block text-slate-600 mb-1 mt-3">하루 문제 수</label>
-      <input id="sCnt" type="number" min="5" max="60" value="${st.math_count || 20}" class="w-28 border rounded-xl px-3 py-2.5"></div>
+      <input id="sCnt" type="number" min="5" max="60" value="${st.math_count || 20}" class="w-28 border rounded-xl px-3 py-2.5">
+      <label class="block text-slate-600 mb-1 mt-3">✏️ 그중 식 세우기(서술형) 비율</label>
+      <select id="sStory" class="w-28 border rounded-xl px-3 py-2.5">${[...new Set([0, 10, 20, 30, 40, 50, SN_STORY.pctOf(kinds)])].sort((a, b) => a - b).map(n => `<option value="${n}" ${n === SN_STORY.pctOf(kinds) ? "selected" : ""}>${n ? n + "%" : "안 함"}</option>`).join("")}</select>
+      <p class="text-xs text-slate-500 mt-1">이야기를 읽고 식을 세우는 문제예요. 처음에는 하나씩 따라 하고, 잘하면 저절로 다음 단계(1~${SN_STORY.MAX}단계)로 올라가요. 단계는 '약한 곳'에서 볼 수 있어요.</p></div>
     <div><p class="font-black text-base mb-2">📖 국어 독해</p>
       <label class="flex items-center gap-2"><input id="sRead" type="checkbox" class="w-5 h-5" ${st.read_on !== false ? "checked" : ""}>하루 지문 1편 (초${contentGrade(k.grade, window.SN_READING || {})} 수준 ${((window.SN_READING || {})[contentGrade(k.grade, window.SN_READING || {})] || []).length}편을 차례로)</label></div>
     <div><p class="font-black text-base mb-2">😴 쉬는 요일</p>
@@ -1107,7 +1124,7 @@ async function saveSettings(kidId) {
   try {
     const row = {
       kid_id: kidId, en_book: $("sBook").value, en_per_day: Math.max(1, Number($("sPer").value) || 10),
-      math_kinds: [...document.querySelectorAll(".sKind:checked")].map(x => x.value), math_count: Math.max(5, Number($("sCnt").value) || 20),
+      math_kinds: [...document.querySelectorAll(".sKind:checked")].map(x => x.value).concat("story:" + $("sStory").value), math_count: Math.max(5, Number($("sCnt").value) || 20),
       read_on: $("sRead").checked, rest_days: [...document.querySelectorAll(".sRest:checked")].map(x => x.value).join(","), updated_at: new Date().toISOString(),
     };
     if (S.practiceDb && $("sHg")) row.show_hangul = $("sHg").checked;
